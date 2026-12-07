@@ -972,7 +972,7 @@ function notamPlaces(){const out=[];const add=a=>{if(a&&a.l&&/^[A-Z]{3}$/.test(a
 async function fetchNotam(silent){const pl=notamPlaces();if(!pl.length||!notamUrl()||/__NOTAM/.test(notamUrl()))return false;
   if(!silent)$('#notamState').textContent='Consultando NOTAM…';
   try{const r=await fetch(`${notamUrl()}/notam?ind=${pl.map(x=>x.c).join(',')}`,{cache:'no-store'});if(!r.ok)throw 0;const j=await r.json();
-    NTS={ts:Date.now(),act:j.actualizacion||'',notam:j.notam||{},err:''};LS.set('pv-notam',NTS);renderNotam();renderAdCards();return true}
+    NTS={ts:Date.now(),act:j.actualizacion||'',notam:j.notam||{},err:Object.values(j.notam||{}).some(v=>v==null)?'Algunos lugares no se pudieron consultar en la ANAC: verificalos en ais.anac.gob.ar/notam.':''};LS.set('pv-notam',NTS);renderNotam();renderAdCards();return true}
   catch(_){NTS.err=navigator.onLine?'No se pudo consultar los NOTAM.':'Sin señal.';renderNotam();return false}}
 function flightWindow(){const u=etdUTC(),c=calc();return [u.getTime(),u.getTime()+((isFinite(c.time)&&c.time>0?c.time:1)+1)*3600000]}
 const nDate=s=>{const m=String(s||'').match(/(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d)/);return m?Date.UTC(+m[1],m[2]-1,+m[3],+m[4],+m[5]):null};
@@ -985,7 +985,7 @@ function renderNotam(){const el=$('#notamList');if(!el)return;
   $('#notamState').textContent=(NTS.err?NTS.err+' ':'')+(NTS.ts?`Consultado ${ago(NTS.ts)}`+(NTS.act?` · ANAC actualizada ${NTS.act} (hora local)`:'')+'.':'Tocá «Actualizar clima y NOTAM» con señal.');
   if(!NTS.ts){el.innerHTML='';return}
   el.innerHTML=notamPlaces().map(p=>{const l=NTS.notam[p.c];const t=p.a?`${esc(p.a.i)} · ${esc(p.a.n)}`:esc(p.n||p.c);
-    return `<div class="card"><h3>${t} ${l==null?'<span class="k">sin consultar</span>':l.length?`<span class="warn">${l.length} NOTAM</span>`:'<span class="ok">sin NOTAM activos</span>'}</h3>${l&&l.length?notamHtml(l):''}</div>`}).join('')}
+    return `<div class="card"><h3>${t} ${l==null?'<span class="warn">no se pudo consultar</span>':l.length?`<span class="warn">${l.length} NOTAM</span>`:'<span class="ok">sin NOTAM activos</span>'}</h3>${l&&l.length?notamHtml(l):''}</div>`}).join('')}
 $('#fFir').value=LS.get('pv-fir')??'-EF';
 $('#fFir').addEventListener('change',()=>{LS.set('pv-fir',$('#fFir').value);fetchNotam(false)});
 
