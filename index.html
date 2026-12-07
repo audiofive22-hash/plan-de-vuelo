@@ -105,6 +105,8 @@ pre.fpl{background:var(--chip);border-radius:8px;padding:10px;font:14px/1.5 ui-m
 .vfr b{display:block;width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;border-bottom:10px solid #7a1fa2}
 .capas{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:4px 8px;font:500 13px Barlow;box-shadow:0 1px 4px rgba(0,0,0,.15)}
 .capas summary{cursor:pointer;font-weight:600}.capas label{display:flex;gap:6px;align-items:center;margin:4px 0;white-space:nowrap}
+.lvw{display:flex;gap:6px;align-items:center;font-size:12px;color:var(--mut);margin-top:4px}.lvw input{width:80px;padding:4px 6px;font-size:13px}
+.cor{font:700 10px 'Barlow Condensed',Barlow;color:#fff;background:#7a1fa2;border-radius:3px;padding:0 3px;width:max-content;pointer-events:none}
 .city{width:max-content;font:500 12px Barlow;color:var(--mut);white-space:nowrap;text-shadow:0 0 3px var(--bg),0 0 3px var(--bg)}
 
 .leg{width:max-content;font:700 12px "Barlow Condensed";color:#fff;background:var(--mag);padding:1px 6px;border-radius:4px;white-space:nowrap;box-shadow:0 1px 2px #0005}
@@ -439,6 +441,8 @@ function calc(){
   out.fob=S.f.fob!==''&&S.f.fob!=null?+S.f.fob:(ac?.cap||0);
   out.endur=burn?(out.fob-out.taxi)/burn:0;
   if(out.legs.some(l=>l.bad))out.alerts.push(['bad','Con ese viento algún tramo no se puede volar: revisá viento y velocidad.']);
+  {const lg=out.legs.filter(l=>l.t>0.5);if(lg.length&&!String(S.f.rte||'').trim())out.alerts.push(['warn',`Tramo de más de 30 minutos (${lg.map(l=>esc(l.a.name)+' → '+esc(l.b.name)).join(', ')}): la AIP (ENR 1.10) pide puntos separados normalmente por no más de 30 minutos. Agregá un punto intermedio.`])}
+  if(S.wps.some(w=>w.lvl&&lvlNorm(w.lvl)===null))out.alerts.push(['warn','Hay una altitud de punto con formato no reconocido: usá pies (2500) o A025 / F055.']);
   if(ac&&out.req>out.fob)out.alerts.push(['bad',`Combustible insuficiente: necesitás ${Math.ceil(out.req)} L y cargaste ${Math.round(out.fob)} L.`]);
   if(ac&&ac.cap&&out.fob>ac.cap)out.alerts.push(['warn','El combustible a bordo supera la capacidad cargada para esta aeronave.']);
   if(S.f.local&&!S.wps.length&&!out.durManual)out.alerts.push(['warn','Vuelo local: cargá la duración estimada en la pestaña Vuelo.']);
@@ -449,7 +453,11 @@ function calc(){
 
 // ---------- FPL ----------
 function etdUTC(){const [y,m,d]=(S.f.date||todayLocal()).split('-').map(Number),[H,M]=(S.f.etd||'00:00').split(':').map(Number);const t=new Date(Date.UTC(y,m-1,d,H+3,M));return t}
-function ptCode(p){return /^[A-Z]{2,5}$/.test(p.name||'')?p.name:coordCode(p)}
+const vfrVig=()=>!VFR||!VFR.desde||(S.f.date||todayLocal())>=VFR.desde;
+function ptCode(p){if(p.code&&/^V\d{4}$/.test(p.code)&&vfrVig())return p.code;if(p.ap)return p.ap.i;if(/^SA[A-Z]{2}$/.test(p.name||'')&&adOf(p.name))return p.name;return coordCode(p)}
+function lvlNorm(v){v=String(v||'').trim().toUpperCase().replace(/\s+/g,'').replace(/FT$/,'');if(!v)return '';if(/^\d{3,5}$/.test(v))return 'A'+pad(Math.round(+v/100),3);if(/^(A\d{3}|F\d{3}|VFR)$/.test(v))return v;return null}
+function corrBetween(a,b){if(!VFR||!vfrVig()||!a.code||!b.code)return null;for(const c of VFR.cor||[]){const i=c.p.indexOf(a.code),j=c.p.indexOf(b.code);if(i>=0&&j>=0&&i!==j)return c.d}return null}
+function legLevels(){const pts=routePts()||[];let cur=(S.f.lvl||'VFR').toUpperCase();const out=[];for(let k=0;k<pts.length-1;k++){const L=k>0?lvlNorm(pts[k].lvl):'';if(L)cur=L;out.push(cur)}return out}
 function item18(){const ac=acCur(),pts=routePts(),parts=[],u=etdUTC(),now=new Date();
   if(u.getUTCFullYear()!==now.getUTCFullYear()||u.getUTCMonth()!==now.getUTCMonth()||u.getUTCDate()!==now.getUTCDate())parts.push('DOF/'+String(u.getUTCFullYear()).slice(2)+pad(u.getUTCMonth()+1)+pad(u.getUTCDate()));
   const free=String(S.f.i18||'').trim();if(free)parts.push(free);else if(ac&&ac.opr)parts.push('OPR/'+ac.opr);
@@ -460,7 +468,11 @@ function item18(){const ac=acCur(),pts=routePts(),parts=[],u=etdUTC(),now=new Da
 const picLine=()=>[(S.f.pic||PROF.pic||''),PROF.lic||''].filter(Boolean).join(' ').toUpperCase();
 const nLine=()=>{const ac=acCur();return [ac&&ac.nRmk||'',PROF.tel||''].filter(Boolean).join(' ').toUpperCase()};
 // ENR 1.10: DCT entre puntos sucesivos, salvo que ambos estén definidos por coordenadas
-function route15(){if(String(S.f.rte||'').trim())return S.f.rte.trim().toUpperCase();if(!S.wps.length)return 'DCT';const c=S.wps.map(ptCode),isC=x=>/^\d{4}[NS]\d{5}[EW]$/.test(x);let r='DCT '+c[0];for(let i=1;i<c.length;i++)r+=(isC(c[i-1])&&isC(c[i])?' ':' DCT ')+c[i];return r}
+function route15(){if(String(S.f.rte||'').trim())return S.f.rte.trim().toUpperCase();if(!S.wps.length)return 'DCT';
+  const ac=acCur(),spd='N'+pad(Math.round(+S.f.tas||ac?.tas||100),4),isC=x=>/^\d{4}[NS]\d{5}[EW]$/.test(x);let cur=(S.f.lvl||'VFR').toUpperCase(),r='',prev='';
+  S.wps.forEach((w,i)=>{const code=ptCode(w),L=lvlNorm(w.lvl);let el=code;if(L&&L!==cur){el+='/'+spd+L;cur=L}
+    const sep=i===0?'DCT':(corrBetween(S.wps[i-1],w)||(isC(prev)&&isC(code)?'':'DCT'));r+=(r?' ':'')+(sep?sep+' ':'')+el;prev=code});
+  return r}
 function fpl(c){
   const ac=acCur();if(!ac)return '';const pts=routePts();if(!pts)return '';
   const u=etdUTC(),dof=String(u.getUTCFullYear()).slice(2)+pad(u.getUTCMonth()+1)+pad(u.getUTCDate());
@@ -519,6 +531,9 @@ function drawLabels(){
   if(lyrPart)lyrPart.setStyle({opacity:z>=7?1:0});
   const conLoc=PART&&CAPAS.loc&&z>=9;
   if(!conLoc)for(const c of GEO.cities){const lim=z>=9?40000:z>=7?150000:z>=6?400000:2e6;if(c[3]>=lim&&b.contains([c[1],c[2]]))lyrCity.addLayer(L.marker([c[1],c[2]],{interactive:false,icon:L.divIcon({className:'',html:`<div class="city" style="transform:translate(-50%,6px)">${esc(c[0])}</div>`,iconSize:[0,0]})}))}
+  if(VFR&&CAPAS.vfr&&z>=8){const P=Object.fromEntries(VFR.pts.map(v=>[v.c,v]));for(const c of VFR.cor||[]){const ll=c.p.map(k=>P[k]).filter(Boolean).map(v=>[v.lat,v.lon]);if(ll.length<2)continue;
+      lyrCity.addLayer(L.polyline(ll,{color:'#7a1fa2',weight:z>=10?9:6,opacity:.18,interactive:false}));const a=ll[0],b=ll[1];
+      lyrCity.addLayer(L.marker([(a[0]+b[0])/2,(a[1]+b[1])/2],{interactive:false,icon:L.divIcon({className:'',html:`<div class="cor" style="transform:translate(-50%,-50%)">${esc(c.d)}</div>`,iconSize:[0,0]})}))}}
   if(VFR&&CAPAS.vfr&&z>=8)for(const v of VFR.pts){if(!b.contains([v.lat,v.lon]))continue;free([v.lat,v.lon],tw(v.n,6.5)+12,14,-6,-7);
     const m=L.marker([v.lat,v.lon],{icon:L.divIcon({className:'',html:`<div class="vfr"><b></b>${esc(v.n)}</div>`,iconSize:[0,0]}),bubblingMouseEvents:false,keyboard:false});
     m.on('click',()=>openVfr(v));lyrCity.addLayer(m)}
@@ -529,11 +544,11 @@ function drawLabels(){
   if(PART&&CAPAS.part&&z>=8){const amin=z>=10?0:z>=9?.015:.15;let n=0;
     for(const p of PART.lbl){const w=tw(p[0],7);if(p[3]<amin||!b.contains([p[1],p[2]])||n>150||!free([p[1],p[2]],w,13,-w/2,-6))continue;n++;lyrCity.addLayer(L.marker([p[1],p[2]],{interactive:false,icon:L.divIcon({className:'',html:`<div class="part" style="transform:translate(-50%,-50%)">${esc(p[0])}</div>`,iconSize:[0,0]})}))}}
   lyrCity.addTo(map);lyrLbl.addTo(map)}
-function popAdd(ll,name,html){const box=document.createElement('div');box.innerHTML=html+`<div class="row" style="margin-top:8px"><button class="sm" data-a="wp">Agregar a la ruta</button></div>`;
-  box.addEventListener('click',e=>{if(e.target.dataset.a!=='wp')return;snap();insertWp(ll,name);map.closePopup();renderAll(true)});
+function popAdd(ll,name,html,extra){const box=document.createElement('div');box.innerHTML=html+`<div class="row" style="margin-top:8px"><button class="sm" data-a="wp">Agregar a la ruta</button></div>`;
+  box.addEventListener('click',e=>{if(e.target.dataset.a!=='wp')return;snap();insertWp(ll,name,extra);map.closePopup();renderAll(true)});
   L.popup({maxWidth:280}).setLatLng([ll.lat,ll.lon]).setContent(box).openOn(map)}
 function openLoc(l){popAdd({lat:l[1],lon:l[2]},null,`<h4>${esc(l[0])}</h4><div class="k">Localidad${l[4]?' · Partido / depto. '+esc(l[4]):''}</div><div class="k">${fmtLL(l[1],l[2])}</div>`)}
-function openVfr(v){const vig=!VFR.desde||new Date().toISOString().slice(0,10)>=VFR.desde;popAdd({lat:v.lat,lon:v.lon},v.c||null,`<h4>${esc(v.n)}</h4><div class="k">Punto significativo VFR ${esc(v.c)}${vig?'':' (designador vigente desde el '+VFR.desde.split('-').reverse().join('/')+')'}</div><div class="k">${fmtLL(v.lat,v.lon)} · posición aproximada (±0,3 NM)</div><div class="k" style="font-size:12px">Fuente: carta ENR 6.10 de la ANAC. Verificá en la carta vigente antes de volar.</div>`)}
+function openVfr(v){const vig=vfrVig(),cs=(VFR.cor||[]).filter(c=>c.p.includes(v.c)).map(c=>c.d);popAdd({lat:v.lat,lon:v.lon},v.n||v.c,`<h4>${esc(v.n||v.c)}</h4><div class="k">Punto significativo VFR <b>${esc(v.c)}</b>${cs.length?' · corredor '+cs.join(', '):''}</div><div class="k">${fmtLL(v.lat,v.lon)}</div><div class="k" style="font-size:12px">${vig?'En el plan va como '+esc(v.c)+'.':'El código rige desde el '+VFR.desde.split('-').reverse().join('/')+'; para un vuelo antes de esa fecha, en el plan va con coordenadas.'} Fuente: AIP ENR 3.3 / ENR 6.10 (ANAC).</div>`,{code:v.c})}
 const fmtLL=(a,o)=>{const f=(v,p,n)=>{v=Math.abs(v);const d=Math.floor(v),m=(v-d)*60;return `${d}°${m.toFixed(1).padStart(4,'0')}' ${p}`};return f(a,a<0?'S':'N')+' '+f(o,o<0?'W':'E')};
 // capas opcionales del mapa
 let PART=null,VFR=null,lyrPart=null;
@@ -580,7 +595,7 @@ function nextName(){let n=1;const s=new Set(S.wps.map(w=>w.name));while(s.has('P
 function snapToAd(p){const pp=map.latLngToContainerPoint([p.lat,p.lon]);let best=null,bd=14;
   for(const a of AD){const q=map.latLngToContainerPoint([a.y,a.x]);const d=Math.hypot(q.x-pp.x,q.y-pp.y);if(d<bd){bd=d;best=a}}
   if(best){p.lat=best.y;p.lon=best.x;if(/^P\d+$/.test(p.name))p.name=best.i}}
-function insertWp(ll,name){const pts=routePts();const w={id:Date.now(),name:name||nextName(),lat:ll.lat,lon:ll.lon};
+function insertWp(ll,name,extra){const pts=routePts();const w=Object.assign({id:Date.now(),name:name||nextName(),lat:ll.lat,lon:ll.lon},extra||{});
   if(!pts){S.wps.push(w);return}let bi=0,bc=Infinity;
   for(let k=0;k<pts.length-1;k++){const c=distNM(pts[k],w)+distNM(w,pts[k+1])-distNM(pts[k],pts[k+1]);if(c<bc){bc=c;bi=k}}
   S.wps.splice(bi,0,w)}
@@ -607,13 +622,13 @@ function renderPanel(){
   const u=etdUTC();$('#utcInfo').textContent=`En el plan: ${pad(u.getUTCHours())}${pad(u.getUTCMinutes())} UTC del ${pad(u.getUTCDate())}/${pad(u.getUTCMonth()+1)}`;
   // puntos
   const pts=routePts()||[];
-  $('#pts').innerHTML=pts.map((p,i)=>{const end=i===0||i===pts.length-1;
-    return `<li><span class="badge ${end?'ap':''}">${end?(i?'D':'O'):i}</span><div>${end?`<b>${esc(p.name)}</b> <span class="k">${esc(p.ap.n)}</span>`:`<input data-i="${i-1}" value="${esc(p.name)}" aria-label="Nombre del punto">`}<small>${coordCode(p)}</small></div>
+  const lvAt=legLevels();$('#pts').innerHTML=pts.map((p,i)=>{const end=i===0||i===pts.length-1;
+    return `<li><span class="badge ${end?'ap':''}">${end?(i?'D':'O'):i}</span><div>${end?`<b>${esc(p.name)}</b> <span class="k">${esc(p.ap.n)}</span>`:`<input data-i="${i-1}" value="${esc(p.name)}" aria-label="Nombre del punto">`}<small>${p.code?esc(p.code)+' · ':''}${coordCode(p)}</small>${end?'':`<label class="lvw">Altitud desde acá<input data-lv="${i-1}" value="${esc(p.lvl||'')}" placeholder="${esc(lvAt[i-1]||'')}" aria-label="Altitud desde este punto"></label>`}</div>
     <div class="row" style="gap:4px">${end?'':`<button class="sm" data-up="${i-1}" aria-label="Subir">↑</button><button class="sm" data-dn="${i-1}" aria-label="Bajar">↓</button><button class="sm" data-del="${i-1}" aria-label="Eliminar">✕</button>`}</div></li>`}).join('')||'<li>Elegí origen y destino.</li>';
   // log
-  $('#legs').innerHTML=`<thead><tr><th>Tramo</th><th class="n">RV</th><th class="n">RM</th><th class="n">NM</th><th class="n">VS</th><th class="n">Tiempo</th><th class="n">L</th></tr></thead><tbody>`+
-    c.legs.map(l=>`<tr><td>${esc(l.a.name)} → ${esc(l.b.name)}</td><td class="n">${pad(Math.round(l.tc)%360,3)}°</td><td class="n"><b>${pad(Math.round(l.mh)%360,3)}°</b></td><td class="n">${l.d.toFixed(1)}</td><td class="n">${l.bad?'–':Math.round(l.gs)}</td><td class="n">${hhmm(l.t)}</td><td class="n">${isFinite(l.fuel)?l.fuel.toFixed(1):'–'}</td></tr>`).join('')+
-    `<tr><td><b>Total</b>${c.durManual?' · duración cargada a mano':''}</td><td></td><td></td><td class="n"><b>${c.dist.toFixed(1)}</b></td><td></td><td class="n"><b>${hhmm(c.time)}</b></td><td class="n"><b>${c.fuelTrip.toFixed(1)}</b></td></tr></tbody>`+
+  $('#legs').innerHTML=`<thead><tr><th>Tramo</th><th class="n">RV</th><th class="n">RM</th><th class="n">Alt.</th><th class="n">NM</th><th class="n">VS</th><th class="n">Tiempo</th><th class="n">L</th></tr></thead><tbody>`+
+    c.legs.map((l,k)=>`<tr><td>${esc(l.a.name)} → ${esc(l.b.name)}</td><td class="n">${pad(Math.round(l.tc)%360,3)}°</td><td class="n"><b>${pad(Math.round(l.mh)%360,3)}°</b></td><td class="n">${esc(lvAt[k]||'')}</td><td class="n">${l.d.toFixed(1)}</td><td class="n">${l.bad?'–':Math.round(l.gs)}</td><td class="n">${hhmm(l.t)}</td><td class="n">${isFinite(l.fuel)?l.fuel.toFixed(1):'–'}</td></tr>`).join('')+
+    `<tr><td><b>Total</b>${c.durManual?' · duración cargada a mano':''}</td><td></td><td></td><td></td><td class="n"><b>${c.dist.toFixed(1)}</b></td><td></td><td class="n"><b>${hhmm(c.time)}</b></td><td class="n"><b>${c.fuelTrip.toFixed(1)}</b></td></tr></tbody>`+
     `<tbody><tr><td colspan="6">Margen ${S.f.cont||0}%</td><td class="n">${c.cont.toFixed(1)}</td></tr>`+
     (c.altD?`<tr><td colspan="6">Hasta alternativa ${esc(S.f.alt.toUpperCase())} · ${c.altD.toFixed(0)} NM · ${hhmm(c.altT)}</td><td class="n">${c.altFuel.toFixed(1)}</td></tr>`:'')+
     `<tr><td colspan="6">Reserva ${S.f.res||0} min</td><td class="n">${c.reserve.toFixed(1)}</td></tr><tr><td colspan="6">Rodaje y despegue</td><td class="n">${c.taxi.toFixed(1)}</td></tr>`+
@@ -730,7 +745,8 @@ $('#pts').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)
   if(b.dataset.up!=null){const i=+b.dataset.up;if(i>0)[S.wps[i-1],S.wps[i]]=[S.wps[i],S.wps[i-1]]}
   if(b.dataset.dn!=null){const i=+b.dataset.dn;if(i<S.wps.length-1)[S.wps[i+1],S.wps[i]]=[S.wps[i],S.wps[i+1]]}
   renderAll(true)});
-$('#pts').addEventListener('change',e=>{const i=e.target.dataset.i;if(i==null)return;snap();S.wps[+i].name=e.target.value.trim().toUpperCase()||S.wps[+i].name;renderAll(true)});
+$('#pts').addEventListener('change',e=>{const lv=e.target.dataset.lv;if(lv!=null){snap();const v=lvlNorm(e.target.value);S.wps[+lv].lvl=v===null?e.target.value.trim().toUpperCase():v;if(v===null)toast('Altitud no reconocida: usá pies (2500) o A025 / F055');renderAll(true);return}
+  const i=e.target.dataset.i;if(i==null)return;snap();S.wps[+i].name=e.target.value.trim().toUpperCase()||S.wps[+i].name;renderAll(true)});
 $$('.tabs button').forEach(b=>b.addEventListener('click',()=>{$$('.tabs button').forEach(x=>x.setAttribute('aria-selected',x===b));$$('.tab').forEach(t=>t.classList.toggle('on',t.id==='t-'+b.dataset.t));$('#panel').scrollTop=0;if(b.dataset.t==='fpl')drawPreview();if(b.dataset.t==='pil')sigInit();if(innerWidth<=900)$('.sum').scrollIntoView({block:'start'})}));
 $('#bUndo').onclick=undo;document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key==='z'&&!/INPUT|TEXTAREA/.test(document.activeElement.tagName)){e.preventDefault();undo()}});
 $('#bAdd').onclick=()=>{addMode=!addMode;$('#bAdd').setAttribute('aria-pressed',addMode)};
