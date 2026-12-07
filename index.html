@@ -252,7 +252,7 @@ pre.fpl{background:var(--chip);border-radius:8px;padding:10px;font:14px/1.5 ui-m
     <div class="row"><label style="flex:1">Avisos de FIR<select id="fFir"><option value="-EF">FIR Ezeiza</option><option value="-CF">FIR Córdoba</option><option value="-MF">FIR Mendoza</option><option value="-RR">FIR Resistencia</option><option value="-VF">FIR Comodoro Rivadavia</option><option value="">No incluir</option></select></label></div>
     <p class="hint" id="notamState"></p>
     <div id="notamList"></div>
-    <p class="note">Fuente: base internacional de NOTAM de la FAA, que recibe los NOTAM argentinos por la red AFTN con la misma numeración de la ANAC (texto en inglés, formato OACI). Es información de referencia y no reemplaza el boletín previo al vuelo de la oficina ARO/AIS ni la consulta en ais.anac.gob.ar/notam.</p>
+    <p class="note">Fuente: consulta pública de NOTAM de la ANAC (ais.anac.gob.ar), relevada cada 15 minutos. Es información de referencia y no reemplaza el boletín previo al vuelo de la oficina ARO/AIS.</p>
     <h2>Decodificar METAR / TAF a mano</h2>
     <label>Pegá uno o varios METAR (uno por línea)<textarea id="fMetar" rows="4" placeholder="METAR SADF 071300Z 09008KT 9999 FEW030 24/14 Q1016"></textarea></label>
     <div class="row" style="margin-top:8px"><button id="bDecode">Decodificar</button><span class="hint" style="margin:0">Los METAR de los aeródromos de tu ruta se usan para la pista en uso.</span></div>
@@ -969,18 +969,18 @@ const notamUrl=()=>(LS.get('pv-notam-url')||NOTAM_URL_DEF).replace(/\/+$/,'');
 var NTS=LS.get('pv-notam')||{ts:0,act:'',notam:{},err:''};
 const FIR_OACI={'-EF':'SAEF','-CF':'SACF','-MF':'SAMF','-RR':'SARR','-VF':'SAVF'};
 function notamPlaces(){const out=[];const add=a=>{if(a&&a.l&&/^[A-Z]{3}$/.test(a.l)&&!out.find(x=>x.c===a.l))out.push({c:a.l,i:/^[A-Z]{4}$/.test(a.i)?a.i:'',a})};
-  for(const i of wxIds())add(adOf(i));const fir=$('#fFir').value;if(fir)out.push({c:fir,i:FIR_OACI[fir]||'',a:null,n:$('#fFir').selectedOptions[0].text});return out}
+  for(const i of wxIds())add(adOf(i));const fir=$('#fFir').value;if(fir){out.push({c:fir,i:FIR_OACI[fir]||'',a:null,n:$('#fFir').selectedOptions[0].text});out.push({c:'---',i:'',a:null,n:'Avisos a todas las FIR'})}return out}
 async function fetchNotam(silent){const pl=notamPlaces();if(!pl.length||!notamUrl()||/__NOTAM/.test(notamUrl()))return false;
   if(!silent)$('#notamState').textContent='Consultando NOTAM…';
-  try{const r=await fetch(`${notamUrl()}/notam?ind=${pl.map(x=>x.c+':'+(x.i||'')).join(',')}`,{cache:'no-store'});if(!r.ok)throw 0;const j=await r.json();
-    NTS={ts:Date.now(),act:j.actualizacion||'',notam:j.notam||{},err:Object.values(j.notam||{}).some(v=>v==null)?'Algunos lugares no se pudieron consultar: verificalos en ais.anac.gob.ar/notam.':''};LS.set('pv-notam',NTS);renderNotam();renderAdCards();return true}
-  catch(_){NTS.err=navigator.onLine?'No se pudo consultar los NOTAM.':'Sin señal.';renderNotam();return false}}
+  let det='';try{const r=await fetch(`${notamUrl()}/notam?ind=${pl.map(x=>x.c+':'+(x.i||'')).join(',')}`,{cache:'no-store'});const j=await r.json().catch(()=>({}));if(!r.ok){det=j.detalle||'';throw 0}
+    NTS={ts:Date.now(),ver:j.verificado||'',act:j.actualizacion||'',notam:j.notam||{},err:Object.values(j.notam||{}).some(v=>v==null)?'Algunos lugares no se pudieron consultar: verificalos en ais.anac.gob.ar/notam.':''};LS.set('pv-notam',NTS);renderNotam();renderAdCards();return true}
+  catch(_){NTS.err=navigator.onLine?'No se pudo consultar los NOTAM'+(det?': '+det:'')+'. Verificalos en ais.anac.gob.ar/notam.':'Sin señal.';renderNotam();return false}}
 function flightWindow(){const u=etdUTC(),c=calc();return [u.getTime(),u.getTime()+((isFinite(c.time)&&c.time>0?c.time:1)+1)*3600000]}
 const nDate=s=>{const m=String(s||'').match(/(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d)/);return m?Date.UTC(+m[1],m[2]-1,+m[3],+m[4],+m[5]):null};
 function notamHtml(list){const [w0,w1]=flightWindow();
   return list.map(n=>{const d0=nDate(n.desde),d1=/perm/i.test(n.hasta)?Infinity:nDate(n.hasta),act=(d0==null||d0<=w1)&&(d1==null||d1>=w0);
     return `<div style="padding:6px 0;border-top:1px solid var(--line)"><div><b>${esc(n.id)}</b> <span class="${act?'warn':'k'}">${act?'vigente durante tu vuelo':'fuera del horario de tu vuelo'}</span></div>
-    <div class="k" style="font-size:12px">Desde ${esc(n.desde.slice(0,16))} hasta ${esc(/perm/i.test(n.hasta)?'permanente':n.hasta.slice(0,16))} UTC${/EST/.test(n.hasta)?' (fin estimado)':''}</div>
+    <div class="k" style="font-size:12px">Desde ${esc(n.desde.slice(0,16))} hasta ${esc(/perm/i.test(n.hasta)?'permanente':n.hasta.slice(0,16))}${/perm/i.test(n.hasta)?'':' UTC'}${/EST/.test(n.hasta)?' (fin estimado)':''}</div>
     <div>${esc(n.es||n.texto)}</div>${n.es&&n.es!==n.texto?`<div class="k" style="font-size:12px">${esc(n.texto)}</div>`:''}</div>`}).join('')}
 function renderNotam(){const el=$('#notamList');if(!el)return;
   $('#notamState').textContent=(NTS.err?NTS.err+' ':'')+(NTS.ts?`Consultado ${ago(NTS.ts)}`+(NTS.act?` · ANAC actualizada ${NTS.act} (hora local)`:'')+'.':'Tocá «Actualizar clima y NOTAM» con señal.');
