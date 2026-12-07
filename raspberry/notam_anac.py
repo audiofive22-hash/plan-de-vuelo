@@ -6,6 +6,7 @@ Corre en la Raspberry (conexión domiciliaria, a la que la ANAC sí responde) ca
   2. Si la ANAC actualizó (o pasaron 3 horas), descarga los NOTAM de cada lugar.
   3. Manda todo al puente de Cloudflare, que lo guarda para la app.
 
+Va despacio a propósito (una consulta cada 7 segundos) para no saturar a la ANAC.
 Solo usa la biblioteca estándar de Python 3. Configuración en config.json, en la misma carpeta:
   {"url": "https://notam-plan-de-vuelo.audiofive22.workers.dev", "clave": "..."}
 """
@@ -17,7 +18,9 @@ import re
 import sys
 import time
 import urllib.parse
+import urllib.error
 import urllib.request
+import fcntl
 from datetime import datetime, timezone
 
 ANAC = 'https://ais.anac.gob.ar'
@@ -25,6 +28,8 @@ AQUI = os.path.dirname(os.path.abspath(__file__))
 ESTADO = os.path.join(AQUI, 'estado.json')
 UA = 'Mozilla/5.0 (X11; Linux aarch64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36'
 REFRESCO_COMPLETO = 3 * 3600  # aunque la ANAC no cambie la hora, se vuelve a bajar todo cada 3 h
+PAUSA = 7                     # segundos entre consultas: la ANAC corta (error 429) si le llegan muchas seguidas
+REINTENTOS = 3
 
 opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
@@ -55,6 +60,18 @@ def pagina():
 
 
 def pib(cod):
+    for intento in range(REINTENTOS + 1):
+        try:
+            return _pib(cod)
+        except urllib.error.HTTPError as e:
+            if e.code != 429 or intento == REINTENTOS:
+                raise
+            espera = int(e.headers.get('Retry-After') or 0) or 60
+            log(f'la ANAC pide esperar ({cod}): {espera} s')
+            time.sleep(min(max(espera, 10), 180))
+
+
+def _pib(cod):
     h = pedir(ANAC + '/notam/pib', data=('indicador=' + urllib.parse.quote(cod)).encode(), headers={
         'Accept': 'text/html, */*; q=0.01',
         'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
@@ -81,6 +98,13 @@ def pib(cod):
 
 
 def main():
+    # Una sola ejecución a la vez (la descarga completa tarda unos 8 minutos y cron corre cada 15).
+    candado = open(os.path.join(AQUI, '.candado'), 'w')
+    try:
+        fcntl.flock(candado, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        log('ya hay otra consulta en curso')
+        return
     with open(os.path.join(AQUI, 'config.json')) as f:
         cfg = json.load(f)
     try:
@@ -101,7 +125,7 @@ def main():
                 notam[cod] = None
                 fallas += 1
                 log('error en', cod, e)
-            time.sleep(0.4)
+            time.sleep(PAUSA)
         if fallas > len(lugares) // 2:
             raise RuntimeError(f'fallaron {fallas} de {len(lugares)} lugares; no se envía nada')
         est = {'act': act, 'ts': ahora, 'lugares': [c for c, _ in lugares], 'notam': notam}

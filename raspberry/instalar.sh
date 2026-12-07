@@ -18,7 +18,7 @@ umask 077
 printf '{"url": "%s", "clave": "%s"}\n' "$URL" "$CLAVE" > "$DIR/config.json"
 chmod 600 "$DIR/config.json"
 
-echo "Primera consulta a la ANAC (tarda alrededor de un minuto)..."
+echo "Primera consulta a la ANAC: va despacio para no saturarla, tarda unos 8 minutos..."
 python3 "$DIR/notam_anac.py" --forzar
 
 LINEA="*/15 * * * * /usr/bin/env python3 $DIR/notam_anac.py >> $DIR/registro.log 2>&1; tail -n 400 $DIR/registro.log > $DIR/registro.tmp && mv $DIR/registro.tmp $DIR/registro.log"
