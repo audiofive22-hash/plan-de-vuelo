@@ -1,0 +1,1003 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Plan de vuelo</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#b0156d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Plan de vuelo">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="vendor/leaflet.css">
+<style>
+/* VOICE: herramienta de cabina, clara y sobria, para un piloto que planifica paso a paso.
+   IDEA: una carta aeronáutica VFR con la ruta en magenta y el log de navegación al lado.
+   PICTURE: el mapa ocupa la mayor parte; la ruta magenta se arrastra con el dedo.
+   COLOUR and TYPE: tierra verde grisácea, agua celeste, ruta magenta, aeródromos azules; Barlow / Barlow Condensed.
+   LAYOUT: panel con pestañas a la izquierda, mapa a la derecha; en pantallas angostas el mapa arriba. */
+:root{color-scheme:light dark;--bg:light-dark(#f6f7f4,#10161c);--panel:light-dark(#ffffff,#161e26);--ink:light-dark(#18222b,#e4e9ee);--mut:light-dark(#5d6b77,#93a1ad);--line:light-dark(#dde2e6,#2a3540);--mag:light-dark(#b0156d,#ff5fb0);--blue:light-dark(#1f5fa8,#78aef5);--ok:light-dark(#1d7a46,#5fd394);--warn:light-dark(#b45309,#f5b04a);--bad:light-dark(#b42318,#ff7b6e);--chip:light-dark(#eef1f3,#1f2933)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 Barlow,system-ui,sans-serif;overflow:hidden}
+h1,h2,h3,.cond{font-family:"Barlow Condensed",Barlow,sans-serif;letter-spacing:.01em}
+button,input,select,textarea{font:inherit;color:inherit}
+input,select,textarea{font-size:16px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:7px 9px;width:100%}
+input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+button{cursor:pointer;border:1px solid var(--line);background:var(--chip);border-radius:8px;padding:7px 12px;min-height:38px;font-weight:600}
+button.pri{background:var(--mag);border-color:var(--mag);color:#fff}
+button.sm{min-height:30px;padding:3px 8px;font-size:13px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+@font-face{font-family:Barlow;font-weight:400;font-display:swap;src:url(fonts/barlow-latin-400-normal.woff2) format('woff2')}
+@font-face{font-family:Barlow;font-weight:500;font-display:swap;src:url(fonts/barlow-latin-500-normal.woff2) format('woff2')}
+@font-face{font-family:Barlow;font-weight:600;font-display:swap;src:url(fonts/barlow-latin-600-normal.woff2) format('woff2')}
+@font-face{font-family:Barlow;font-weight:700;font-display:swap;src:url(fonts/barlow-latin-700-normal.woff2) format('woff2')}
+@font-face{font-family:"Barlow Condensed";font-weight:500;font-display:swap;src:url(fonts/barlow-condensed-latin-500-normal.woff2) format('woff2')}
+@font-face{font-family:"Barlow Condensed";font-weight:600;font-display:swap;src:url(fonts/barlow-condensed-latin-600-normal.woff2) format('woff2')}
+@font-face{font-family:"Barlow Condensed";font-weight:700;font-display:swap;src:url(fonts/barlow-condensed-latin-700-normal.woff2) format('woff2')}
+</style>
+</head>
+<body>
+<style>
+.top{display:flex;align-items:center;gap:12px;padding:8px max(14px,env(safe-area-inset-right)) 8px max(14px,env(safe-area-inset-left));padding-top:calc(8px + env(safe-area-inset-top));border-bottom:1px solid var(--line);background:var(--panel);height:calc(56px + env(safe-area-inset-top))}
+.top h1{margin:0;font-size:24px;line-height:1}
+.top .ac{color:var(--mut);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.top .sp{flex:1}
+.status{font-size:12px;color:var(--mut);white-space:nowrap}
+.app{display:grid;grid-template-columns:440px minmax(0,1fr);height:calc(100dvh - 56px - env(safe-area-inset-top))}
+#panel{padding-bottom:env(safe-area-inset-bottom)}
+#panel{overflow:auto;border-right:1px solid var(--line);background:var(--panel)}
+#map{height:100%;background:light-dark(#cfe3ee,#0d1b26)}
+@media(max-width:900px){body{overflow:auto}.app{grid-template-columns:1fr;height:auto}#mapwrap{height:58vh!important;order:-1}#map{height:58vh}.top h1{font-size:20px}.status{display:none}#panel{border-right:0}.top .ac{display:none}}
+.sum{position:sticky;top:0;z-index:5;background:var(--panel);border-bottom:1px solid var(--line);padding:10px 14px 0}
+.figs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.fig1 b{display:block;font:700 22px/1.1 "Barlow Condensed",sans-serif;white-space:nowrap}
+.fig1 span{font-size:12px;color:var(--mut)}
+.alerts{margin:6px 0 0;font-size:13px}
+.alerts div{padding:3px 0;color:var(--warn)}.alerts div.bad{color:var(--bad)}
+.tabs{display:flex;flex-wrap:wrap;gap:0 4px;margin-top:8px}
+.tabs button{border:0;border-bottom:3px solid transparent;border-radius:0;background:none;padding:6px 6px;min-height:36px;color:var(--mut);white-space:nowrap}
+.tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--mag)}
+.tab{padding:14px;display:none}.tab.on{display:block}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+label{display:block;font-size:13px;color:var(--mut)}
+label>input,label>select,label>textarea{margin-top:3px;color:var(--ink)}
+.hint{font-size:13px;color:var(--mut);margin:4px 0 10px}
+h2{font-size:20px;margin:18px 0 8px}h2:first-child{margin-top:0}
+h3{font-size:17px;margin:14px 0 6px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th{font-weight:600;color:var(--mut);font-size:12px;text-align:left;padding:4px 5px;border-bottom:1px solid var(--line)}
+td{padding:5px;border-bottom:1px solid var(--line);vertical-align:top}
+td.n,th.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.pts{list-style:none;margin:0;padding:0}
+.pts li{display:grid;grid-template-columns:26px minmax(0,1fr) auto;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}
+.badge{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font:700 12px "Barlow Condensed";background:var(--mag);color:#fff}
+.badge.ap{background:var(--blue)}
+.pts input{padding:4px 7px;font-size:15px}
+.pts small{display:block;color:var(--mut);font-size:12px}
+.card{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:10px 0}
+.card h3{margin:0 0 4px}
+.k{color:var(--mut)}
+.freq{font-variant-numeric:tabular-nums;font-weight:700;white-space:nowrap}
+pre.fpl{background:var(--chip);border-radius:8px;padding:10px;font:14px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.diff{font-size:14px}.diff .plus{color:var(--ok)}.diff .minus{color:var(--bad)}
+.links a{display:inline-block;margin:2px 10px 2px 0;color:var(--blue)}
+.wx dt{font-weight:600;margin-top:6px}.wx dd{margin:0 0 0 0;color:var(--ink)}
+.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+.note{font-size:12px;color:var(--mut);margin-top:12px;border-top:1px solid var(--line);padding-top:8px}
+/* map */
+.leaflet-container{font-family:Barlow,sans-serif}
+.wp{background:var(--mag);border:2px solid #fff;border-radius:50%;box-shadow:0 1px 3px #0007}
+.wp span{position:absolute;left:18px;top:-3px;font:700 13px "Barlow Condensed";color:var(--mag);white-space:nowrap;text-shadow:0 0 3px var(--bg),0 0 3px var(--bg)}
+.apx{border:3px solid var(--mag);background:var(--bg);border-radius:50%}
+.mid{border:2px solid var(--mag);background:var(--bg);border-radius:50%;opacity:.85}
+.mid:hover{opacity:1;background:var(--mag)}
+.lbl{width:max-content;font:600 12px "Barlow Condensed";color:var(--blue);white-space:nowrap;text-shadow:0 0 3px var(--bg),0 0 3px var(--bg),0 0 3px var(--bg)}
+.city{width:max-content;font:500 12px Barlow;color:var(--mut);white-space:nowrap;text-shadow:0 0 3px var(--bg),0 0 3px var(--bg)}
+
+.leg{width:max-content;font:700 12px "Barlow Condensed";color:#fff;background:var(--mag);padding:1px 6px;border-radius:4px;white-space:nowrap;box-shadow:0 1px 2px #0005}
+.mapbar{position:absolute;z-index:500;top:10px;right:10px;display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.mapbar button{background:var(--panel);box-shadow:0 1px 4px #0003}
+.mapbar button[aria-pressed=true]{background:var(--mag);color:#fff;border-color:var(--mag)}
+.navbox{position:absolute;z-index:560;left:8px;right:8px;bottom:calc(8px + env(safe-area-inset-bottom));background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 4px 18px #0004;padding:8px 10px;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px 8px;align-items:end}
+.navbox[hidden]{display:none}
+.nv b{display:block;font:700 26px/1 "Barlow Condensed",sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nv span{font-size:12px;color:var(--mut)}
+.nv.wide b{color:var(--mag)}
+.nvb{grid-column:1/-1;display:flex;gap:6px;flex-wrap:wrap}.nvb button[aria-pressed=true]{background:var(--mag);color:#fff;border-color:var(--mag)}
+.nmsg{grid-column:1/-1;font-size:12px;color:var(--warn)}.nmsg:empty{display:none}
+@media(max-width:700px){.navbox{grid-template-columns:repeat(4,minmax(0,1fr))}.nv.wide{grid-column:span 2}}
+.plane svg{filter:drop-shadow(0 1px 2px #0008)}
+.loading{position:absolute;inset:0;display:grid;place-items:center;z-index:600;background:var(--bg);color:var(--mut)}
+.leaflet-popup-content{font-size:14px;margin:10px 12px;min-width:220px}
+.leaflet-popup-content h4{margin:0 0 2px;font:700 17px "Barlow Condensed"}
+.leaflet-popup-content-wrapper,.leaflet-popup-tip{background:var(--panel);color:var(--ink)}
+/* modal */
+.modal{position:fixed;inset:0;background:#0008;z-index:1000;display:none;align-items:center;justify-content:center;padding:16px}
+.modal.on{display:flex}
+.modal .box{background:var(--panel);border-radius:12px;max-width:640px;width:100%;max-height:90vh;overflow:auto;padding:16px}
+.docbox{display:flex;gap:10px;align-items:center;margin:6px 0 8px;min-height:20px}
+.docbox img{max-width:140px;max-height:100px;border:1px solid var(--line);border-radius:6px;background:#fff}
+.filebtn{display:inline-flex;align-items:center;min-height:40px;padding:7px 12px;border:1px dashed var(--line);border-radius:8px;cursor:pointer;color:var(--ink);font-weight:600}
+.filebtn input{position:absolute;opacity:0;width:1px;height:1px}
+#sigPad{width:100%;aspect-ratio:10/3;background:#fff;border:1px solid var(--line);border-radius:8px;touch-action:none;cursor:crosshair}
+.chk{display:flex;flex-wrap:wrap;gap:6px 14px;margin:4px 0}.chk label{display:flex;gap:6px;align-items:center;color:var(--ink);font-size:14px}.chk input{width:auto}
+.toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:8px;z-index:2000;display:none;font-weight:600}
+@media(max-width:600px){.figs{grid-template-columns:1fr 1fr}.grid2{grid-template-columns:1fr}}
+</style>
+<header class="top">
+  <h1>Plan de vuelo</h1>
+  <div class="ac" id="acTop"></div>
+  <div class="sp"></div>
+  <span class="status" id="status">En este dispositivo</span>
+  <button class="sm" id="bUndo" title="Deshacer (Ctrl+Z)">Deshacer</button>
+  <button class="sm" id="bPlans">Planes y respaldo</button>
+  <button class="sm pri" id="bSave">Guardar</button>
+</header>
+<main class="app">
+<aside id="panel">
+  <div class="sum">
+    <div class="figs">
+      <div class="fig1"><b id="sDist">–</b><span>Distancia NM</span></div>
+      <div class="fig1"><b id="sEet">–</b><span>Tiempo en ruta</span></div>
+      <div class="fig1"><b id="sFuel">–</b><span>Comb. req. (L)</span></div>
+      <div class="fig1"><b id="sEnd">–</b><span>Autonomía</span></div>
+    </div>
+    <div class="alerts" id="alerts"></div>
+    <nav class="tabs" role="tablist">
+      <button data-t="vuelo" aria-selected="true">Vuelo</button>
+      <button data-t="ruta">Ruta</button>
+      <button data-t="com">Frecuencias</button>
+      <button data-t="ad">Salida y llegada</button>
+      <button data-t="met">Meteo</button>
+      <button data-t="pil">Piloto</button>
+      <button data-t="fpl">Plan OACI</button>
+    </nav>
+  </div>
+
+  <section class="tab on" id="t-vuelo">
+    <h2>Aeronave</h2>
+    <div class="row"><select id="fAc" style="flex:1"></select><button id="bAc">Mis aeronaves</button></div>
+    <p class="hint" id="acInfo"></p>
+    <h2>Tipo de vuelo</h2>
+    <div class="grid2">
+      <label>Reglas de vuelo<select id="fRules"><option value="V">VFR</option><option value="I">IFR</option><option value="Y">IFR, luego VFR</option><option value="Z">VFR, luego IFR</option></select></label>
+      <label>Tipo (OACI)<select id="fType"><option value="G">G · Aviación general</option><option value="N">N · No regular</option><option value="S">S · Regular</option><option value="M">M · Militar</option><option value="X">X · Otro</option></select></label>
+      <label>Fecha<input type="date" id="fDate"></label>
+      <label>Hora de salida (local)<input type="time" id="fEtd"></label>
+    </div>
+    <p class="hint" id="utcInfo"></p>
+    <div class="grid2">
+      <label>Duración estimada (h:mm)<input id="fDur" placeholder="se calcula del mapa" inputmode="numeric"></label>
+      <label>Ruta, texto libre (casilla 15)<input id="fRte" placeholder="se arma desde el mapa"></label>
+    </div>
+    <p class="hint">Para un vuelo local o de escuela cargá la duración (va como EET total y para el combustible) y en ruta, por ejemplo, «VFR ESCUELA». Si los dejás vacíos, salen del mapa.</p>
+    <h2>Aeródromos</h2>
+    <div class="grid2">
+      <label>Origen<input id="fDep" list="dlAd" autocomplete="off" placeholder="SADF"></label>
+      <label>Destino<input id="fDest" list="dlAd" autocomplete="off" placeholder="SAAR"></label>
+      <label>Alternativa<input id="fAlt" list="dlAd" autocomplete="off" placeholder="opcional"></label>
+      <label style="align-self:end"><span class="row" style="gap:6px;color:var(--ink)"><input type="checkbox" id="fLocal" style="width:auto"> Vuelo local (vuelve al origen)</span></label>
+    </div>
+    <datalist id="dlAd"></datalist>
+    <p class="hint">Escribí el código OACI o el nombre. También podés tocar un aeródromo en el mapa y elegir «Origen», «Destino» o «Alternativa».</p>
+    <h2>Crucero y viento</h2>
+    <div class="grid2">
+      <label>Altitud / nivel<input id="fLvl" placeholder="A015 o VFR"></label>
+      <label>Velocidad verdadera (kt)<input type="number" id="fTas" min="40" max="400"></label>
+      <label>Viento en altura, desde (° verd.)<input type="number" id="fWd" min="0" max="360"></label>
+      <label>Intensidad (kt)<input type="number" id="fWs" min="0" max="120"></label>
+    </div>
+    <p class="hint">Altitud en el formato del plan: «A015» son 1.500 ft. El viento en altura se ingresa en grados verdaderos, como en el pronóstico de vientos.</p>
+    <h2>Combustible</h2>
+    <div class="grid2">
+      <label>A bordo (L)<input type="number" id="fFob" min="0"></label>
+      <label>Reserva (min)<input type="number" id="fRes" min="0"></label>
+      <label>Rodaje y despegue (L)<input type="number" id="fTaxi" min="0"></label>
+      <label>Margen adicional (%)<input type="number" id="fCont" min="0" max="50"></label>
+    </div>
+    <p class="hint">La reserva mínima la fija la RAAC 91 según el tipo de vuelo (diurno, nocturno, IFR). Confirmá el valor vigente antes de volar.</p>
+    <h2>Tripulación</h2>
+    <div class="grid2">
+      <label>Piloto al mando<input id="fPic"></label>
+      <label>Personas a bordo<input type="number" id="fPob" min="1" max="20"></label>
+    </div>
+    <div class="grid2" style="margin-top:10px">
+      <label>Otros datos (casilla 18)<input id="fI18" placeholder="OPR/ de la aeronave"></label>
+      <label>Observaciones (RMK/)<input id="fRmk"></label>
+    </div>
+    <p class="hint">Si lo dejás vacío, en la casilla 18 va el operador cargado en la aeronave. La fecha (DOF/) se agrega sola solo si el vuelo no es hoy. Sin datos, va «0».</p>
+  </section>
+
+  <section class="tab" id="t-ruta">
+    <h2>Puntos de la ruta</h2>
+    <p class="hint">En el mapa: tocá para agregar un punto (se inserta en el tramo más cercano), arrastrá un punto para moverlo, arrastrá el círculo chico del medio de un tramo para crear un punto nuevo. Si soltás un punto sobre un aeródromo, se engancha a él.</p>
+    <ul class="pts" id="pts"></ul>
+    <h2>Log de navegación</h2>
+    <div style="overflow-x:auto"><table id="legs"></table></div>
+    <p class="hint">RV = rumbo verdadero del tramo · RM = rumbo magnético a volar (corregido por viento y declinación) · VS = velocidad sobre el suelo. No incluye ascenso ni descenso.</p>
+    <h2>Presentado y corregido</h2>
+    <div id="filedBox"></div>
+  </section>
+
+  <section class="tab" id="t-com">
+    <h2>Frecuencias a lo largo de la ruta</h2>
+    <div class="row"><label style="flex:1">Ancho del corredor a cada lado (NM)<input type="number" id="fCorr" min="2" max="50" value="15"></label></div>
+    <p class="hint">Aeródromos cercanos a la ruta, en el orden en que los vas pasando, con sus frecuencias publicadas.</p>
+    <div id="comList"></div>
+    <p class="note">Las frecuencias de los sectores de control (TMA, CTR, FIS) todavía no están cargadas: falta la capa de espacios aéreos. Usá la carta VFR y la AIP para saber a quién llamar al entrar en cada zona. Los datos de aeródromos y frecuencias vienen de una base abierta (OurAirports): verificalos siempre contra la AIP o el MADHEL vigentes.</p>
+  </section>
+
+  <section class="tab" id="t-ad">
+    <h2>Salida, llegada y alternativa</h2>
+    <p class="hint">Radios (ATIS primero), pistas y viento de cada aeródromo. Cargá el viento que informa el METAR o la torre. Si pegaste un METAR en la pestaña Meteo, se completa solo.</p>
+    <div id="adCards"></div>
+  </section>
+
+  <section class="tab" id="t-met">
+    <h2>Clima en vivo</h2>
+    <div class="row"><button class="pri" id="bWx">Actualizar clima</button><span class="hint" id="wxState" style="margin:0"></span></div>
+    <div id="wxLive"></div>
+    <h2>Decodificar METAR / TAF a mano</h2>
+    <label>Pegá uno o varios METAR (uno por línea)<textarea id="fMetar" rows="4" placeholder="METAR SADF 071300Z 09008KT 9999 FEW030 24/14 Q1016"></textarea></label>
+    <div class="row" style="margin-top:8px"><button id="bDecode">Decodificar</button><span class="hint" style="margin:0">Los METAR de los aeródromos de tu ruta se usan para la pista en uso.</span></div>
+    <div id="wxOut"></div>
+    <h2>Altitud de densidad</h2>
+    <div class="grid2">
+      <label>Elevación (ft)<input type="number" id="dElev"></label>
+      <label>Temperatura (°C)<input type="number" id="dT"></label>
+      <label>QNH (hPa)<input type="number" id="dQ" value="1013"></label>
+      <div class="fig1" style="align-self:end"><b id="dOut">–</b><span>Altitud de densidad (ft)</span></div>
+    </div>
+    <p class="hint" id="dHint"></p>
+    <h2>Fuentes oficiales</h2>
+    <div id="srcLinks" class="links"></div>
+  </section>
+
+  <section class="tab" id="t-pil">
+    <h2>Datos del piloto</h2>
+    <div class="grid2">
+      <label>Piloto al mando (casilla C/)<input id="prPic" placeholder="APELLIDO NOMBRE"></label>
+      <label>Presentado por<input id="prFiled" placeholder="opcional"></label>
+      <label>Licencia, tipo y número<input id="prLic" placeholder="PPA 12345678"></label>
+      <label>Teléfono de contacto (N/)<input id="prTel" inputmode="tel" placeholder="11 1234-5678"></label>
+    </div>
+    <p class="hint">En la casilla C/ va tu nombre seguido de la licencia. El teléfono va en Observaciones (N/) del equipo de emergencia.</p>
+    <p class="hint">Estos datos, tus documentos y tu firma quedan guardados solo en este dispositivo. Para pasarlos a otro equipo usá «Planes y respaldo».</p>
+    <h2>Certificado Médico Aeronáutico</h2>
+    <div class="docbox" id="dbCma"></div>
+    <label class="filebtn">Subir o sacar foto del CMA<input type="file" accept="image/*,application/pdf" id="upCma"></label>
+    <h2>Licencia</h2>
+    <div class="docbox" id="dbLic"></div>
+    <label class="filebtn">Subir o sacar foto de la licencia<input type="file" accept="image/*,application/pdf" id="upLic"></label>
+    <h2>Firma</h2>
+    <p class="hint">Firmá con el dedo o el mouse dentro del recuadro y tocá «Guardar firma». Va en el espacio «Firma del comandante de la aeronave» del formulario.</p>
+    <canvas id="sigPad" width="900" height="270"></canvas>
+    <div class="row" style="margin-top:8px"><button class="pri" id="sigSave">Guardar firma</button><button id="sigClear">Borrar</button><span class="hint" id="sigState" style="margin:0"></span></div>
+  </section>
+
+  <section class="tab" id="t-fpl">
+    <h2>Formulario para presentar</h2>
+    <p class="hint">Formulario de plan de vuelo EANA completado con tu plan. El PDF lleva en la hoja siguiente tu CMA y tu licencia.</p>
+    <div class="row"><button class="pri" id="bShare">Enviar por mail</button><button id="bPdf">Guardar PDF</button><button id="bFiled">Marcar como presentado</button></div>
+    <p class="hint" id="pdfState" style="margin:6px 0 0"></p>
+    <div id="pdfMissing" class="alerts"></div>
+    <div id="sendBox" class="card" style="margin-top:10px"></div>
+    <canvas id="formPrev" style="width:100%;border:1px solid var(--line);border-radius:6px;margin-top:10px;background:#fff"></canvas>
+    <h2>Mensaje FPL (texto)</h2>
+    <pre class="fpl" id="fplTxt"></pre>
+    <div class="row"><button id="bCopy">Copiar texto</button></div>
+    <h2>Antes de presentar</h2>
+    <div id="check"></div>
+    <p class="note">Los puntos de ruta se escriben como coordenadas (por ejemplo 3434S05905W), salvo que les pongas un nombre de 2 a 5 letras, como el designador de un punto de notificación. La hora del plan está en UTC (Argentina es UTC−3).</p>
+  </section>
+</aside>
+<div id="mapwrap" style="position:relative;height:100%;min-height:58vh">
+  <div id="map"></div>
+  <div class="mapbar">
+    <button class="sm" id="bPrep">Preparar vuelo</button>
+    <button class="sm" id="bNav" aria-pressed="false">Modo vuelo</button>
+    <button class="sm" id="bAdd" aria-pressed="true">Agregar con toque</button>
+    <button class="sm" id="bFit">Ver ruta</button>
+  </div>
+  <div class="navbox" id="navbox" hidden>
+    <div class="nv"><b id="nGs">–</b><span>VS kt</span></div>
+    <div class="nv"><b id="nTrk">–</b><span>Rumbo mag.</span></div>
+    <div class="nv"><b id="nAlt">–</b><span>Altitud ft</span></div>
+    <div class="nv wide"><b id="nWp">–</b><span id="nWpL">Próximo punto</span></div>
+    <div class="nv"><b id="nDist">–</b><span>NM</span></div>
+    <div class="nv"><b id="nBrg">–</b><span>RM al punto</span></div>
+    <div class="nv"><b id="nEte">–</b><span>Tiempo</span></div>
+    <div class="nvb"><button class="sm" id="bFollow" aria-pressed="true">Seguir avión</button><button class="sm" id="bSkip">Saltar punto</button></div>
+    <div class="nmsg" id="nMsg"></div>
+  </div>
+  <div class="loading" id="loading">Cargando carta…</div>
+</div>
+</main>
+
+<div class="modal" id="mAc"><div class="box">
+  <div class="row"><h2 style="flex:1;margin:0">Mis aeronaves</h2><button class="sm" data-close>Cerrar</button></div>
+  <div id="acList"></div>
+  <h3 id="acFormTitle">Nueva aeronave</h3>
+  <div class="grid2">
+    <label>Matrícula<input id="aReg" placeholder="LV-ABC"></label>
+    <label>Tipo OACI<input id="aType" placeholder="C152"></label>
+    <label>Estela<select id="aWake"><option>L</option><option>M</option><option>H</option></select></label>
+    <label>Equipo COM/NAV (casilla 10a)<input id="aEq" placeholder="VG"></label>
+    <label>Transpondedor (casilla 10b)<input id="aSur" placeholder="C"></label>
+    <label>Velocidad crucero (kt)<input type="number" id="aTas"></label>
+    <label>Consumo (L/h)<input type="number" id="aBurn"></label>
+    <label>Combustible utilizable (L)<input type="number" id="aCap"></label>
+    <label>Colores y marcas<input id="aCol" placeholder="BLANCO ROJO"></label>
+    <label>Aeródromo base<input id="aBase" list="dlAd" placeholder="SADF"></label>
+    <label>Operador (casilla 18, OPR/)<input id="aOpr" placeholder="EAAP"></label>
+  </div>
+  <h3>Equipo de emergencia (casilla 19)</h3>
+  <div class="chk"><label><input type="checkbox" id="aElt"> ELT</label><label><input type="checkbox" id="aVhf"> VHF 121,5</label><label><input type="checkbox" id="aUhf"> UHF 243,0</label></div>
+  <div class="k" style="font-size:13px">Equipo de supervivencia a bordo</div>
+  <div class="chk"><label><input type="checkbox" id="aSP"> Polar</label><label><input type="checkbox" id="aSD"> Desierto</label><label><input type="checkbox" id="aSM"> Marítimo</label><label><input type="checkbox" id="aSJ"> Selva</label></div>
+  <div class="chk"><label><input type="checkbox" id="aJk"> Chalecos salvavidas</label><label><input type="checkbox" id="aJL"> con luz</label><label><input type="checkbox" id="aJF"> con fluoresceína</label></div>
+  <div class="grid2"><label>Botes neumáticos (cantidad)<input type="number" id="aDn" min="0" max="99"></label><label>Capacidad total (personas)<input type="number" id="aDc" min="0" max="999"></label><label>Color de los botes<input id="aDcol"></label><label style="align-self:end"><span class="chk" style="margin:0"><label><input type="checkbox" id="aDcov"> Con cubierta</label></span></label></div>
+  <label style="margin-top:8px">Observaciones del equipo de emergencia (N/)<input id="aNrmk"></label>
+  <p class="hint">En el formulario se tachan automáticamente las letras de lo que no llevás.</p>
+  <p class="hint">Casilla 10a: V = radio VHF, G = GNSS, S = equipo estándar (VHF, VOR, ILS). Casilla 10b: N = sin transpondedor, C = modo C, S = modo S.</p>
+  <div class="row"><button class="pri" id="aSave">Guardar aeronave</button><button id="aNew">Limpiar</button></div>
+</div></div>
+
+<div class="modal" id="mPlans"><div class="box">
+  <div class="row"><h2 style="flex:1;margin:0">Planes guardados</h2><button class="sm" data-close>Cerrar</button></div>
+  <label style="margin-top:10px">Nombre para guardar el plan actual<input id="pName"></label>
+  <div class="row" style="margin-top:8px"><button class="pri" id="pSave">Guardar plan actual</button><button id="pNew">Nuevo plan en blanco</button></div>
+  <div id="planList" style="margin-top:12px"></div>
+  <h3>Respaldo</h3>
+  <p class="hint">Tus aviones, planes, datos de piloto, documentos y firma quedan solo en este equipo. Con el respaldo los pasás del celular al iPad o los guardás por si cambiás de equipo.</p>
+  <div class="row"><button id="bExport">Exportar respaldo</button><label class="filebtn">Importar respaldo<input type="file" accept="application/json,.json" id="upBackup"></label></div>
+</div></div>
+<div class="toast" id="toast"></div>
+
+<script src="vendor/leaflet.js"></script>
+<script>
+{
+// ---------- utilidades ----------
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const R=3440.065, rad=d=>d*Math.PI/180, deg=r=>r*180/Math.PI, n360=a=>((a%360)+360)%360;
+const pad=(n,l=2)=>String(Math.floor(n)).padStart(l,'0');
+const hhmm=h=>{if(!isFinite(h))return '–';const m=Math.round(h*60);return Math.floor(m/60)+':'+pad(m%60)};
+const hhmm4=h=>{const m=Math.round(h*60);return pad(Math.floor(m/60))+pad(m%60)};
+function toast(t){const e=$('#toast');e.textContent=t;e.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>e.style.display='none',2200)}
+function distNM(a,b){const f1=rad(a.lat),f2=rad(b.lat),df=f2-f1,dl=rad(b.lon-a.lon);const h=Math.sin(df/2)**2+Math.cos(f1)*Math.cos(f2)*Math.sin(dl/2)**2;return 2*R*Math.asin(Math.min(1,Math.sqrt(h)))}
+function brg(a,b){const f1=rad(a.lat),f2=rad(b.lat),dl=rad(b.lon-a.lon);return n360(deg(Math.atan2(Math.sin(dl)*Math.cos(f2),Math.cos(f1)*Math.sin(f2)-Math.sin(f1)*Math.cos(f2)*Math.cos(dl))))}
+function coordCode(p){const la=Math.abs(p.lat),lo=Math.abs(p.lon);let ld=Math.floor(la),lm=Math.round((la-ld)*60);if(lm==60){ld++;lm=0}let od=Math.floor(lo),om=Math.round((lo-od)*60);if(om==60){od++;om=0}return pad(ld)+pad(lm)+(p.lat<0?'S':'N')+pad(od,3)+pad(om)+(p.lon<0?'W':'E')}
+function todayLocal(){const d=new Date();return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())}
+
+// ---------- datos ----------
+let AD=[], ADX={}, GEO=null;
+function declAt(lat,lon){ if(!GEO)return -10; const m=GEO.mag,i=(lat-m.lat0)/m.step,j=(lon-m.lon0)/m.step;const i0=Math.max(0,Math.min(m.g.length-2,Math.floor(i))),j0=Math.max(0,Math.min(m.g[0].length-2,Math.floor(j)));const fi=Math.min(1,Math.max(0,i-i0)),fj=Math.min(1,Math.max(0,j-j0));const g=m.g;return g[i0][j0]*(1-fi)*(1-fj)+g[i0+1][j0]*fi*(1-fj)+g[i0][j0+1]*(1-fi)*fj+g[i0+1][j0+1]*fi*fj}
+const fmtDecl=d=>Math.abs(d).toFixed(0)+'°'+(d<0?'W':'E');
+
+// ---------- estado ----------
+const SAMPLE_AC={reg:'LV-ABC',type:'C152',wake:'L',eq:'VG',sur:'C',tas:95,burn:24,cap:90,col:'BLANCO ROJO',base:'SADF',elt:true,vhf:true,uhf:false,ejemplo:true};
+const PRESET_AC=[
+ {reg:'LV-JDF',type:'C150',wake:'L',eq:'S',sur:'C',tas:80,burn:22,cap:91,col:'BLANCO CON LINEAS AZULES Y CELESTES',base:'SADM',opr:'EAAP',elt:true,vhf:false,uhf:false,verif:true},
+ {reg:'LV-CRR',type:'C150',wake:'L',eq:'S',sur:'C',tas:80,burn:22,cap:91,col:'BLANCO CON LINEAS CELESTES Y AZULES',base:'SADM',opr:'CICA',elt:false,vhf:false,uhf:false,verif:true},
+ {reg:'LV-CBM',type:'C152',wake:'L',eq:'S',sur:'C',tas:100,burn:22,cap:91,col:'BLANCO CON RAYAS GRISES CELESTE Y AZULES',base:'SADM',opr:'EAAP',elt:false,vhf:false,uhf:false,verif:true}];
+let aircraft=JSON.parse(JSON.stringify(PRESET_AC));
+let S=null; // plan actual
+function blankPlan(){return {id:'plan-'+Date.now().toString(36),name:'',f:{ac:aircraft[0]?.reg||'',rules:'V',type:'G',date:todayLocal(),etd:'10:00',dep:'SADM',dest:'SADM',alt:'SADP',local:true,lvl:'A015',tas:'',wd:'',ws:'',fob:'',res:45,taxi:3,cont:10,pic:'',pob:1,rmk:'',corr:15,dur:'1:30',rte:'VFR ESCUELA',i18:''},wps:[],filed:null,wx:{}}}
+const hist=[]; function snap(){hist.push(JSON.stringify({f:S.f,wps:S.wps}));if(hist.length>60)hist.shift()}
+function undo(){const h=hist.pop();if(!h){toast('Nada para deshacer');return}const o=JSON.parse(h);S.f=o.f;S.wps=o.wps;syncForm();renderAll(true)}
+const acCur=()=>aircraft.find(a=>a.reg===S.f.ac)||aircraft[0]||null;
+function adOf(code){return ADX[(code||'').trim().toUpperCase()]||null}
+function routePts(){const d=adOf(S.f.dep),t=adOf(S.f.local?S.f.dep:S.f.dest);if(!d||!t)return null;return [{name:d.i,lat:d.y,lon:d.x,ap:d},...S.wps,{name:t.i,lat:t.y,lon:t.x,ap:t}]}
+
+// ---------- cálculos ----------
+function calc(){
+  const pts=routePts(),ac=acCur(),out={legs:[],dist:0,time:0,fuelTrip:0,alerts:[],cont:0,reserve:0,altFuel:0,taxi:0,req:0,fob:0,endur:0,altD:0,altT:0};
+  if(!ac)out.alerts.push(['bad','Cargá una aeronave en «Mis aeronaves».']);
+  if(!pts){out.alerts.push(['bad','Falta origen o destino válido.']);return out}
+  const tas=+S.f.tas||ac?.tas||100,wd=+S.f.wd||0,ws=+S.f.ws||0,burn=ac?.burn||0;
+  for(let k=0;k<pts.length-1;k++){const a=pts[k],b=pts[k+1];const d=distNM(a,b),tc=brg(a,b);
+    const wa=rad(wd-tc),s=ws*Math.sin(wa)/tas;let wca=0,gs=tas,bad=false;
+    if(Math.abs(s)>=1){bad=true}else{wca=deg(Math.asin(s));gs=tas*Math.cos(rad(wca))-ws*Math.cos(wa)}
+    if(gs<=10)bad=true;
+    const mid={lat:(a.lat+b.lat)/2,lon:(a.lon+b.lon)/2},var_=declAt(mid.lat,mid.lon);
+    const th=n360(tc+wca),mh=n360(th-var_),t=bad?NaN:d/gs;
+    out.legs.push({a,b,d,tc,th,mh,gs,t,fuel:t*burn,var_,wca,bad});out.dist+=d;out.time+=t;out.fuelTrip+=t*burn}
+  const dm=String(S.f.dur||'').trim().match(/^(\d{1,2})[:.,h ]?(\d{2})$/);
+  if(dm){out.time=+dm[1]+(+dm[2])/60;out.fuelTrip=out.time*burn;out.durManual=true}
+  // alternativa
+  const alt=adOf(S.f.alt),dest=pts[pts.length-1];out.altD=0;out.altT=0;
+  if(alt&&alt.i!==dest.name){out.altD=distNM(dest,{lat:alt.y,lon:alt.x});out.altT=out.altD/tas}
+  out.cont=out.fuelTrip*(+S.f.cont||0)/100;
+  out.reserve=(+S.f.res||0)/60*burn;out.altFuel=out.altT*burn;out.taxi=+S.f.taxi||0;
+  out.req=out.fuelTrip+out.cont+out.altFuel+out.reserve+out.taxi;
+  out.fob=S.f.fob!==''&&S.f.fob!=null?+S.f.fob:(ac?.cap||0);
+  out.endur=burn?(out.fob-out.taxi)/burn:0;
+  if(out.legs.some(l=>l.bad))out.alerts.push(['bad','Con ese viento algún tramo no se puede volar: revisá viento y velocidad.']);
+  if(ac&&out.req>out.fob)out.alerts.push(['bad',`Combustible insuficiente: necesitás ${Math.ceil(out.req)} L y cargaste ${Math.round(out.fob)} L.`]);
+  if(ac&&ac.cap&&out.fob>ac.cap)out.alerts.push(['warn','El combustible a bordo supera la capacidad cargada para esta aeronave.']);
+  if(S.f.local&&!S.wps.length&&!out.durManual)out.alerts.push(['warn','Vuelo local: cargá la duración estimada en la pestaña Vuelo.']);
+  if(ac?.verif)out.alerts.push(['warn',`Revisá en «Mis aeronaves» el consumo y el combustible de ${ac.reg}: están puestos para que dé la autonomía de 4:00 de tus planes, y el ELT y las radios de emergencia.`]);
+  if(ac?.ejemplo)out.alerts.push(['warn','Estás usando la aeronave de ejemplo: cargá la tuya en «Mis aeronaves».']);
+  if(!/^(A\d{3}|F\d{3}|VFR|M\d{4}|S\d{4})$/.test((S.f.lvl||'').toUpperCase()))out.alerts.push(['warn','Altitud o nivel con formato no reconocido (ej. A015, F055 o VFR).']);
+  return out}
+
+// ---------- FPL ----------
+function etdUTC(){const [y,m,d]=(S.f.date||todayLocal()).split('-').map(Number),[H,M]=(S.f.etd||'00:00').split(':').map(Number);const t=new Date(Date.UTC(y,m-1,d,H+3,M));return t}
+function ptCode(p){return /^[A-Z]{2,5}$/.test(p.name||'')?p.name:coordCode(p)}
+function item18(){const ac=acCur(),pts=routePts(),parts=[],u=etdUTC(),now=new Date();
+  if(u.getUTCFullYear()!==now.getUTCFullYear()||u.getUTCMonth()!==now.getUTCMonth()||u.getUTCDate()!==now.getUTCDate())parts.push('DOF/'+String(u.getUTCFullYear()).slice(2)+pad(u.getUTCMonth()+1)+pad(u.getUTCDate()));
+  const free=String(S.f.i18||'').trim();if(free)parts.push(free);else if(ac&&ac.opr)parts.push('OPR/'+ac.opr);
+  if(pts){const z=a=>a&&!/^SA[A-Z]{2}$/.test(a.i),dep=pts[0].ap,dst=pts[pts.length-1].ap,alt=adOf(S.f.alt);
+    if(z(dep))parts.push('DEP/'+coordCode({lat:dep.y,lon:dep.x})+' '+dep.n);if(z(dst))parts.push('DEST/'+coordCode({lat:dst.y,lon:dst.x})+' '+dst.n);if(alt&&z(alt))parts.push('ALTN/'+coordCode({lat:alt.y,lon:alt.x})+' '+alt.n)}
+  if(String(S.f.rmk||'').trim())parts.push('RMK/'+S.f.rmk.trim());
+  return parts.length?parts.join(' ').toUpperCase():'0'}
+const picLine=()=>[(S.f.pic||PROF.pic||''),PROF.lic||''].filter(Boolean).join(' ').toUpperCase();
+const nLine=()=>{const ac=acCur();return [ac&&ac.nRmk||'',PROF.tel||''].filter(Boolean).join(' ').toUpperCase()};
+// ENR 1.10: DCT entre puntos sucesivos, salvo que ambos estén definidos por coordenadas
+function route15(){if(String(S.f.rte||'').trim())return S.f.rte.trim().toUpperCase();if(!S.wps.length)return 'DCT';const c=S.wps.map(ptCode),isC=x=>/^\d{4}[NS]\d{5}[EW]$/.test(x);let r='DCT '+c[0];for(let i=1;i<c.length;i++)r+=(isC(c[i-1])&&isC(c[i])?' ':' DCT ')+c[i];return r}
+function fpl(c){
+  const ac=acCur();if(!ac)return '';const pts=routePts();if(!pts)return '';
+  const u=etdUTC(),dof=String(u.getUTCFullYear()).slice(2)+pad(u.getUTCMonth()+1)+pad(u.getUTCDate());
+  const dep=pts[0].ap,dst=pts[pts.length-1].ap,alt=adOf(S.f.alt);
+  const icao=a=>a&&/^SA[A-Z]{2}$/.test(a.i)?a.i:'ZZZZ';
+  const tas=Math.round(+S.f.tas||ac.tas||100),lvl=(S.f.lvl||'VFR').toUpperCase();
+  const route=route15();
+  const e=Math.max(0,c.endur);
+  return `(FPL-${ac.reg.replace(/[^A-Z0-9]/gi,'').toUpperCase()}-${S.f.rules}${S.f.type}
+-${ac.type.toUpperCase()}/${ac.wake}
+-${(ac.eq||'V').toUpperCase()}/${(ac.sur||'N').toUpperCase()}
+-${icao(dep)}${pad(u.getUTCHours())}${pad(u.getUTCMinutes())}
+-N${pad(tas,4)}${lvl} ${route}
+-${icao(dst)}${isFinite(c.time)?hhmm4(c.time):'0000'}${alt&&alt.i!==dst.i?' '+icao(alt):''}
+-${item18()}
+-E/${hhmm4(e)} P/${pad(+S.f.pob||1,3)}${ac.col?' A/'+ac.col.toUpperCase():''}${nLine()?' N/'+nLine():''}${picLine()?' C/'+picLine():''})`}
+
+// ---------- mapa ----------
+let map,lyrRoute,lyrAd,lyrLbl,lyrCity,lyrFiled,addMode=true,dragging=false;
+const css=v=>getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+function isDark(){const t=document.documentElement.dataset.theme;return t?t==='dark':matchMedia('(prefers-color-scheme: dark)').matches}
+function pal(){const d=isDark();return d?{land:'#1a2530',neigh:'#151d25',prov:'#3a4b5a',water:'#0d1b26',river:'#2f6f9a',ad:'#78aef5',ad2:'#6c7a86',mag:'#ff5fb0',filed:'#8a97a3'}:{land:'#eef1e4',neigh:'#e3e6dc',prov:'#a9b1a0',water:'#cfe3ee',river:'#6fa5c8',ad:'#1f5fa8',ad2:'#8792a0',mag:'#b0156d',filed:'#7b8794'}}
+let geoLayers=[];
+function drawBase(){
+  geoLayers.forEach(l=>map.removeLayer(l));geoLayers=[];const P=pal(),rnd=L.canvas({padding:.5});
+  const fc=(arr)=>({type:'FeatureCollection',features:arr.map(o=>({type:'Feature',properties:{n:o.n},geometry:o.g}))});
+  geoLayers.push(L.geoJSON(fc(GEO.land),{renderer:rnd,interactive:false,style:f=>({stroke:true,color:P.prov,weight:.8,fillColor:f.properties.n==='ARG'?P.land:P.neigh,fillOpacity:1})}));
+  geoLayers.push(L.geoJSON(fc(GEO.prov),{renderer:rnd,interactive:false,style:{color:P.prov,weight:.8,dashArray:'4 3',fill:false}}));
+  geoLayers.push(L.geoJSON(fc(GEO.lakes),{renderer:rnd,interactive:false,style:{stroke:false,fillColor:P.water,fillOpacity:1}}));
+  geoLayers.push(L.geoJSON(fc(GEO.rivers),{renderer:rnd,interactive:false,style:{color:P.river,weight:1.1}}));
+  geoLayers.forEach(l=>l.addTo(map).bringToBack());
+  document.getElementById('map').style.background=P.water;
+  drawAds()}
+function drawAds(){
+  if(lyrAd)map.removeLayer(lyrAd);const P=pal();lyrAd=L.layerGroup();
+  for(const a of AD){const isI=/^SA[A-Z]{2}$/.test(a.i);const m=L.circleMarker([a.y,a.x],{radius:isI?(a.t>1?6:5):3.5,color:isI?P.ad:P.ad2,weight:2,fillColor:pal().land,fillOpacity:1,bubblingMouseEvents:false});
+    m.on('click',()=>openAd(a,m));lyrAd.addLayer(m)}
+  lyrAd.addTo(map)}
+function openAd(a,m){
+  const box=document.createElement('div');
+  box.innerHTML=`<h4>${esc(a.i)} · ${esc(a.n)}</h4><div class="k">${esc(a.c||'')}${a.e!=null?' · Elev. '+a.e+' ft':''}</div>
+  ${(a.r||[]).map(r=>`<div>Pista ${esc(r[0])} · ${Math.round(r[1]*0.3048)} m · ${esc(r[2]||'')}</div>`).join('')}
+  ${(a.f||[]).map(f=>`<div>${esc(f[0])} <span class="freq">${esc(f[2])}</span> <span class="k">${esc(f[1])}</span></div>`).join('')}
+  <div class="row" style="margin-top:8px;gap:4px"><button class="sm" data-a="dep">Origen</button><button class="sm" data-a="dest">Destino</button><button class="sm" data-a="alt">Alternativa</button><button class="sm" data-a="wp">Agregar a la ruta</button></div>`;
+  box.addEventListener('click',e=>{const k=e.target.dataset.a;if(!k)return;snap();
+    if(k==='wp'){insertWp({lat:a.y,lon:a.x},a.i)}else{S.f[k]=a.i;if(k==='dest')S.f.local=false;syncForm()}
+    map.closePopup();renderAll(true)});
+  L.popup({maxWidth:300}).setLatLng([a.y,a.x]).setContent(box).openOn(map)}
+function drawLabels(){
+  if(lyrLbl)map.removeLayer(lyrLbl);if(lyrCity)map.removeLayer(lyrCity);
+  lyrLbl=L.layerGroup();lyrCity=L.layerGroup();const z=map.getZoom(),b=map.getBounds().pad(.1);
+  if(z>=8)for(const a of AD){if((/^SA[A-Z]{2}$/.test(a.i)||(z>=10&&/[A-Z]/.test(a.i)))&&b.contains([a.y,a.x]))lyrLbl.addLayer(L.marker([a.y,a.x],{interactive:false,icon:L.divIcon({className:'',html:`<div class="lbl" style="transform:translate(9px,-7px)">${esc(a.i)}</div>`,iconSize:[0,0]})}))}
+  for(const c of GEO.cities){const lim=z>=9?40000:z>=7?150000:z>=6?400000:2e6;if(c[3]>=lim&&b.contains([c[1],c[2]]))lyrCity.addLayer(L.marker([c[1],c[2]],{interactive:false,icon:L.divIcon({className:'',html:`<div class="city" style="transform:translate(-50%,6px)">${esc(c[0])}</div>`,iconSize:[0,0]})}))}
+  lyrCity.addTo(map);lyrLbl.addTo(map)}
+let poly;
+function drawRoute(){
+  if(lyrRoute)map.removeLayer(lyrRoute);if(lyrFiled)map.removeLayer(lyrFiled);
+  lyrRoute=L.layerGroup();lyrFiled=L.layerGroup();const P=pal(),pts=routePts();
+  if(S.filed){const fp=S.filed.pts.map(p=>[p.lat,p.lon]);lyrFiled.addLayer(L.polyline(fp,{color:P.filed,weight:3,dashArray:'8 6',interactive:false}))}
+  if(!pts){lyrRoute.addTo(map);return}
+  poly=L.polyline(pts.map(p=>[p.lat,p.lon]),{color:P.mag,weight:4,opacity:.9,interactive:false});lyrRoute.addLayer(poly);
+  const c=calc();
+  // asas de tramo y etiquetas
+  for(let k=0;k<pts.length-1;k++){const a=pts[k],b=pts[k+1],L1=c.legs[k];
+    if(distNM(a,b)<0.05)continue;
+    const mid=L.marker([(a.lat+b.lat)/2,(a.lon+b.lon)/2],{draggable:true,icon:L.divIcon({className:'mid',iconSize:[14,14]}),title:'Arrastrá para crear un punto'});
+    mid.on('dragstart',()=>{snap();dragging=true;const nw={id:Date.now(),name:nextName(),lat:mid.getLatLng().lat,lon:mid.getLatLng().lng};S.wps.splice(k,0,nw);mid._wp=nw});
+    mid.on('drag',e=>{const w=mid._wp;w.lat=e.latlng.lat;w.lon=e.latlng.lng;liveUpdate()});
+    mid.on('dragend',()=>{dragging=false;snapToAd(mid._wp);renderAll(true)});
+    lyrRoute.addLayer(mid);
+    if(L1&&map.getZoom()>=7){const t=`${Math.round(L1.mh)}° · ${L1.d.toFixed(0)} NM · ${hhmm(L1.t)}`;
+      lyrRoute.addLayer(L.marker([a.lat*0.38+b.lat*0.62,a.lon*0.38+b.lon*0.62],{interactive:false,icon:L.divIcon({className:'',html:`<div class="leg" style="transform:translate(-50%,-150%)">${esc(t)}</div>`,iconSize:[0,0]})}))}}
+  pts.forEach((p,i)=>{
+    if(p.ap&&(i===0||i===pts.length-1)){lyrRoute.addLayer(L.marker([p.lat,p.lon],{interactive:false,icon:L.divIcon({className:'apx',iconSize:[20,20]})}));return}
+    const m=L.marker([p.lat,p.lon],{draggable:true,icon:L.divIcon({className:'wp',iconSize:[16,16],html:`<span>${esc(p.name)}</span>`})});
+    m.on('dragstart',()=>{snap();dragging=true});
+    m.on('drag',e=>{p.lat=e.latlng.lat;p.lon=e.latlng.lng;liveUpdate()});
+    m.on('dragend',()=>{dragging=false;snapToAd(p);renderAll(true)});
+    m.on('click',()=>wpPopup(p));
+    lyrRoute.addLayer(m)});
+  lyrFiled.addTo(map);lyrRoute.addTo(map)}
+function wpPopup(p){const box=document.createElement('div');box.innerHTML=`<h4>${esc(p.name)}</h4><div class="k">${coordCode(p)}</div><label style="margin-top:6px">Nombre<input value="${esc(p.name)}"></label><div class="row" style="margin-top:8px"><button class="sm" data-a="ok">Aplicar</button><button class="sm" data-a="del">Eliminar punto</button></div>`;
+  box.addEventListener('click',e=>{const a=e.target.dataset.a;if(!a)return;snap();if(a==='del')S.wps=S.wps.filter(w=>w!==p);else p.name=box.querySelector('input').value.trim().toUpperCase()||p.name;map.closePopup();renderAll(true)});
+  L.popup().setLatLng([p.lat,p.lon]).setContent(box).openOn(map)}
+let raf=0;function liveUpdate(){const pts=routePts();if(poly&&pts)poly.setLatLngs(pts.map(p=>[p.lat,p.lon]));if(!raf)raf=requestAnimationFrame(()=>{raf=0;renderPanel()})}
+function nextName(){let n=1;const s=new Set(S.wps.map(w=>w.name));while(s.has('P'+n))n++;return 'P'+n}
+function snapToAd(p){const pp=map.latLngToContainerPoint([p.lat,p.lon]);let best=null,bd=14;
+  for(const a of AD){const q=map.latLngToContainerPoint([a.y,a.x]);const d=Math.hypot(q.x-pp.x,q.y-pp.y);if(d<bd){bd=d;best=a}}
+  if(best){p.lat=best.y;p.lon=best.x;if(/^P\d+$/.test(p.name))p.name=best.i}}
+function insertWp(ll,name){const pts=routePts();const w={id:Date.now(),name:name||nextName(),lat:ll.lat,lon:ll.lon};
+  if(!pts){S.wps.push(w);return}let bi=0,bc=Infinity;
+  for(let k=0;k<pts.length-1;k++){const c=distNM(pts[k],w)+distNM(w,pts[k+1])-distNM(pts[k],pts[k+1]);if(c<bc){bc=c;bi=k}}
+  S.wps.splice(bi,0,w)}
+function fitRoute(){const pts=routePts();if(pts)map.fitBounds(L.latLngBounds(pts.map(p=>[p.lat,p.lon])).pad(.25),{maxZoom:10})}
+
+// ---------- corredor de frecuencias ----------
+function xtrack(pts,p){let best={x:Infinity,along:0},acc=0;
+  for(let k=0;k<pts.length-1;k++){const a=pts[k],b=pts[k+1],dab=distNM(a,b),d13=distNM(a,p)/R,t13=rad(brg(a,p)),t12=rad(brg(a,b));
+    const xt=Math.asin(Math.sin(d13)*Math.sin(t13-t12))*R;let at=Math.acos(Math.max(-1,Math.min(1,Math.cos(d13)/Math.cos(xt/R))))*R;
+    if(Math.cos(t13-t12)<0)at=-at;let x;if(at<0)x=distNM(a,p);else if(at>dab)x=distNM(b,p);else x=Math.abs(xt);
+    if(x<best.x)best={x,along:acc+Math.max(0,Math.min(dab,at))};acc+=dab}
+  return best}
+
+// ---------- panel ----------
+function renderPanel(){
+  const c=calc(),ac=acCur();
+  $('#sDist').textContent=c.dist?c.dist.toFixed(0):'–';
+  $('#sEet').textContent=c.dist?hhmm(c.time):'–';
+  $('#sFuel').textContent=c.req?Math.ceil(c.req):'–';$('#sFuel').className=c.req>c.fob?'bad':'';
+  $('#sEnd').textContent=c.endur?hhmm(c.endur):'–';
+  $('#alerts').innerHTML=c.alerts.map(a=>`<div class="${a[0]}">${esc(a[1])}</div>`).join('');
+  $('#acTop').textContent=ac?`${ac.reg} · ${ac.type} · ${ac.tas} kt · ${ac.burn} L/h`:'';
+  $('#acInfo').textContent=ac?`${ac.type}, estela ${ac.wake} · crucero ${ac.tas} kt · consumo ${ac.burn} L/h · ${ac.cap} L utilizables${ac.ejemplo?' · aeronave de ejemplo':''}`:'';
+  const u=etdUTC();$('#utcInfo').textContent=`En el plan: ${pad(u.getUTCHours())}${pad(u.getUTCMinutes())} UTC del ${pad(u.getUTCDate())}/${pad(u.getUTCMonth()+1)}`;
+  // puntos
+  const pts=routePts()||[];
+  $('#pts').innerHTML=pts.map((p,i)=>{const end=i===0||i===pts.length-1;
+    return `<li><span class="badge ${end?'ap':''}">${end?(i?'D':'O'):i}</span><div>${end?`<b>${esc(p.name)}</b> <span class="k">${esc(p.ap.n)}</span>`:`<input data-i="${i-1}" value="${esc(p.name)}" aria-label="Nombre del punto">`}<small>${coordCode(p)}</small></div>
+    <div class="row" style="gap:4px">${end?'':`<button class="sm" data-up="${i-1}" aria-label="Subir">↑</button><button class="sm" data-dn="${i-1}" aria-label="Bajar">↓</button><button class="sm" data-del="${i-1}" aria-label="Eliminar">✕</button>`}</div></li>`}).join('')||'<li>Elegí origen y destino.</li>';
+  // log
+  $('#legs').innerHTML=`<thead><tr><th>Tramo</th><th class="n">RV</th><th class="n">RM</th><th class="n">NM</th><th class="n">VS</th><th class="n">Tiempo</th><th class="n">L</th></tr></thead><tbody>`+
+    c.legs.map(l=>`<tr><td>${esc(l.a.name)} → ${esc(l.b.name)}</td><td class="n">${pad(Math.round(l.tc)%360,3)}°</td><td class="n"><b>${pad(Math.round(l.mh)%360,3)}°</b></td><td class="n">${l.d.toFixed(1)}</td><td class="n">${l.bad?'–':Math.round(l.gs)}</td><td class="n">${hhmm(l.t)}</td><td class="n">${isFinite(l.fuel)?l.fuel.toFixed(1):'–'}</td></tr>`).join('')+
+    `<tr><td><b>Total</b>${c.durManual?' · duración cargada a mano':''}</td><td></td><td></td><td class="n"><b>${c.dist.toFixed(1)}</b></td><td></td><td class="n"><b>${hhmm(c.time)}</b></td><td class="n"><b>${c.fuelTrip.toFixed(1)}</b></td></tr></tbody>`+
+    `<tbody><tr><td colspan="6">Margen ${S.f.cont||0}%</td><td class="n">${c.cont.toFixed(1)}</td></tr>`+
+    (c.altD?`<tr><td colspan="6">Hasta alternativa ${esc(S.f.alt.toUpperCase())} · ${c.altD.toFixed(0)} NM · ${hhmm(c.altT)}</td><td class="n">${c.altFuel.toFixed(1)}</td></tr>`:'')+
+    `<tr><td colspan="6">Reserva ${S.f.res||0} min</td><td class="n">${c.reserve.toFixed(1)}</td></tr><tr><td colspan="6">Rodaje y despegue</td><td class="n">${c.taxi.toFixed(1)}</td></tr>`+
+    `<tr><td colspan="6"><b>Requerido</b> · a bordo ${Math.round(c.fob)} L · sobrante ${Math.round(c.fob-c.req)} L</td><td class="n"><b class="${c.req>c.fob?'bad':'ok'}">${c.req.toFixed(1)}</b></td></tr></tbody>`;
+  if(c.legs[0])$('#legs').insertAdjacentHTML('afterend','');
+  renderFiled(c);renderCom();renderAdCards();renderSrc();
+  const t=fpl(c);$('#fplTxt').textContent=t||'Completá aeronave, origen y destino.';schedPrev();
+  renderCheck(c)}
+function renderFiled(c){const b=$('#filedBox');
+  if(!S.filed){b.innerHTML='<p class="hint">Cuando presentes el plan, tocá «Marcar como presentado» en la pestaña Plan OACI. Si después te corrigen la ruta, la movés en el mapa y acá vas a ver la diferencia con lo presentado (línea gris punteada).</p>';return}
+  const f=S.filed,now=(routePts()||[]).map(p=>p.name),was=f.pts.map(p=>p.name);
+  const add=now.filter(n=>!was.includes(n)),rem=was.filter(n=>!now.includes(n));
+  const dd=c.dist-f.dist,dt=(c.time-f.time)*60;const same=!add.length&&!rem.length&&Math.abs(dd)<.05;
+  b.innerHTML=`<div class="card diff"><div>Presentado ${esc(f.at)}: ${esc(was.join(' – '))}</div>
+  ${same?'<div class="ok">La ruta actual es igual a la presentada.</div>':`<div>Ruta actual: ${esc(now.join(' – '))}</div>
+  ${add.length?`<div class="plus">Agregados: ${esc(add.join(', '))}</div>`:''}${rem.length?`<div class="minus">Quitados: ${esc(rem.join(', '))}</div>`:''}
+  <div>Distancia ${dd>=0?'+':''}${dd.toFixed(1)} NM · tiempo ${dt>=0?'+':''}${Math.round(dt)} min</div>`}
+  <div class="row" style="margin-top:8px"><button class="sm" id="bBack">Volver a la ruta presentada</button><button class="sm" id="bUnfile">Quitar marca</button></div></div>`;
+  $('#bBack').onclick=()=>{snap();S.wps=JSON.parse(JSON.stringify(f.wps));renderAll(true)};
+  $('#bUnfile').onclick=()=>{S.filed=null;renderAll(true)}}
+function renderCom(){const pts=routePts(),el=$('#comList');if(!pts){el.innerHTML='';return}
+  const w=+S.f.corr||15,list=[];
+  for(const a of AD){const r=xtrack(pts,{lat:a.y,lon:a.x});if(r.x<=w)list.push({a,...r})}
+  list.sort((p,q)=>p.along-q.along);
+  el.innerHTML=list.map(o=>{const a=o.a,fr=a.f||[];return `<div class="card"><h3>${esc(a.i)} · ${esc(a.n)}</h3>
+   <div class="k">A ${o.along.toFixed(0)} NM del origen · ${o.x.toFixed(1)} NM de la ruta${a.e!=null?' · elev. '+a.e+' ft':''}</div>
+   ${fr.length?fr.map(f=>`<div><span class="freq">${esc(f[2])}</span> ${esc(f[0])} <span class="k">${esc(f[1])}</span></div>`).join(''):'<div class="k">Sin frecuencias en la base: consultá el MADHEL.</div>'}</div>`}).join('')||'<p class="hint">No hay aeródromos dentro del corredor.</p>'}
+const FORD=['ATIS','AFIS','DEL','CLD','GND','TWR','CTAF','UNIC','APP','DEP','CTR','FIS','INFO'];
+function fOrd(f){const t=(f[0]||'').toUpperCase();const i=FORD.findIndex(k=>t.includes(k));return i<0?99:i}
+function radios(a){const fr=(a.f||[]).slice().sort((p,q)=>fOrd(p)-fOrd(q));if(!fr.length)return '<div class="k">Sin frecuencias en la base: consultá la AIP o el MADHEL.</div>';
+  return `<table style="margin-top:6px"><tbody>${fr.map(f=>{const at=/ATIS/i.test(f[0]);return `<tr><td>${at?'<b>':''}${esc(f[0])}${at?'</b> · escuchala antes de llamar':''}<div class="k">${esc(f[1])}</div></td><td class="n"><span class="freq">${esc(f[2])}</span></td></tr>`}).join('')}</tbody></table>`}
+function rwyHdgs(r){return r[0].split('/').map(s=>{const m=s.match(/^(\d{1,2})/);return m?{id:s,h:+m[1]*10}:null}).filter(Boolean)}
+function renderAdCards(){const el=$('#adCards'),list=[['Origen',adOf(S.f.dep)],['Destino',adOf(S.f.local?S.f.dep:S.f.dest)],['Alternativa',adOf(S.f.alt)]].filter(x=>x[1]);
+  const keep=document.activeElement&&document.activeElement.dataset.w?document.activeElement.dataset.w:null;
+  el.innerHTML=list.map(([t,a])=>{const w=S.wx[a.i]||{},decl=declAt(a.y,a.x);
+    let rw='';if(w.d!==''&&w.d!=null&&w.s!==''&&w.s!=null){const magW=n360(+w.d-decl);const ends=(a.r||[]).flatMap(rwyHdgs);
+      const rows=ends.map(e=>{const ang=rad(magW-e.h),hw=w.s*Math.cos(ang),xw=w.s*Math.sin(ang);return {e,hw,xw}}).sort((p,q)=>q.hw-p.hw);
+      rw=rows.length?`<table style="margin-top:6px"><thead><tr><th>Cabecera</th><th class="n">De frente</th><th class="n">Cruzado</th></tr></thead><tbody>${rows.map((r,i)=>`<tr><td>${i?'':'<b>'}${esc(r.e.id)}${i?'':' · en uso probable</b>'}</td><td class="n ${r.hw<0?'bad':''}">${r.hw<0?'cola ':''}${Math.abs(r.hw).toFixed(0)} kt</td><td class="n">${Math.abs(r.xw).toFixed(0)} kt ${r.xw>=0?'der.':'izq.'}</td></tr>`).join('')}</tbody></table><div class="hint">Viento ${pad(Math.round(+w.d),3)}° verdadero = ${pad(Math.round(magW)%360,3)}° magnético (declinación ${fmtDecl(decl)}). La pista en uso la define la torre o el ATIS: confirmala por radio.</div>`:'<div class="hint">Sin datos de pistas en la base.</div>'}
+    return `<div class="card"><h3>${t}: ${esc(a.i)} · ${esc(a.n)}</h3><div class="k">${a.e!=null?'Elev. '+a.e+' ft · ':''}declinación ${fmtDecl(decl)}</div>
+    ${(a.r||[]).map(r=>`<div>Pista ${esc(r[0])} · ${Math.round(r[1]*0.3048)} m · ${esc(r[2]||'')}</div>`).join('')}
+    <h3 style="font-size:15px;margin:8px 0 0">Radios</h3>${radios(a)}
+    <div class="grid2" style="margin-top:8px"><label>Viento desde (° verd.)<input type="number" data-w="${esc(a.i)}" data-k="d" value="${esc(w.d??'')}"></label><label>Intensidad (kt)<input type="number" data-w="${esc(a.i)}" data-k="s" value="${esc(w.s??'')}"></label></div>
+    ${rw}<div class="links">${links(a)}</div></div>`}).join('')||'<p class="hint">Elegí origen y destino.</p>'}
+function links(a){const ic=/^SA[A-Z]{2}$/.test(a.i)?a.i:'';
+  return (ic?`<a href="https://aviationweather.gov/data/metar/?ids=${ic}&taf=1&hours=3" target="_blank" rel="noopener">METAR y TAF</a>`:'')+
+  `<a href="http://ais.anac.gov.ar/notam" target="_blank" rel="noopener">NOTAM (ANAC)</a><a href="http://ais.anac.gov.ar/" target="_blank" rel="noopener">AIP y cartas (ANAC)</a>`}
+function renderSrc(){const ads=[adOf(S.f.dep),adOf(S.f.dest),adOf(S.f.alt)].filter(Boolean).filter(a=>/^SA/.test(a.i));
+  const ids=[...new Set(ads.map(a=>a.i))].join(',');
+  $('#srcLinks').innerHTML=(ids?`<a href="https://aviationweather.gov/data/metar/?ids=${ids}&taf=1&hours=3" target="_blank" rel="noopener">METAR y TAF de ${esc(ids.replace(/,/g,', '))}</a>`:'')+
+  `<a href="http://ais.anac.gov.ar/notam" target="_blank" rel="noopener">NOTAM vigentes (ANAC)</a><a href="http://ais.anac.gov.ar/" target="_blank" rel="noopener">AIP Argentina y cartas (ANAC)</a><a href="https://www.eana.com.ar/" target="_blank" rel="noopener">EANA</a><a href="https://www.smn.gob.ar/" target="_blank" rel="noopener">Servicio Meteorológico Nacional</a>`}
+function renderCheck(c){const ac=acCur(),dest=adOf(S.f.dest),items=[
+  [!!ac&&!ac.ejemplo,'Aeronave propia cargada con sus datos reales'],
+  [!c.alerts.some(a=>a[0]==='bad'),'Sin alertas críticas (combustible, viento)'],
+  [!!S.f.alt,'Alternativa elegida'],
+  [Object.keys(S.wx).length>0,'Viento de origen o destino cargado (METAR o torre)'],
+  [null,'NOTAM revisados para origen, destino, alternativa y ruta'],
+  [null,'METAR y TAF dentro de mínimos VMC durante todo el vuelo'],
+  [null,'Licencia y certificado médico vigentes adjuntos al plan'],
+  [null,'Documentación y peso y balanceo de la aeronave revisados']];
+  $('#check').innerHTML=items.map(([ok,t])=>`<div>${ok===null?'☐':ok?'<span class="ok">✔</span>':'<span class="warn">✖</span>'} ${esc(t)}</div>`).join('')}
+
+// ---------- METAR ----------
+const WX={RA:'lluvia',DZ:'llovizna',SN:'nieve',GR:'granizo',GS:'granizo chico',BR:'neblina',FG:'niebla',HZ:'calima',FU:'humo',DU:'polvo',SA:'arena',TS:'tormenta',SH:'chaparrones',FZ:'engelante',VC:'en las cercanías',BC:'bancos de',MI:'baja',PR:'parcial',SQ:'turbonada',UP:'precipitación desconocida'};
+const CL={FEW:'pocas nubes (1-2/8)',SCT:'nubes dispersas (3-4/8)',BKN:'nublado (5-7/8)',OVC:'cubierto (8/8)'};
+function decodeMetar(line){const t=line.trim().toUpperCase().replace(/=$/,'').split(/\s+/);let i=0;const o={raw:line.trim(),items:[],ceil:Infinity,vis:null};
+  if(/^(METAR|SPECI)$/.test(t[i]))i++;if(t[i]==='COR')i++;o.st=t[i++];
+  if(/^\d{6}Z$/.test(t[i])){const x=t[i++];o.items.push(['Hora',`día ${x.slice(0,2)}, ${x.slice(2,4)}:${x.slice(4,6)} UTC (${pad((+x.slice(2,4)+21)%24)}:${x.slice(4,6)} hora local)`])}
+  if(t[i]==='AUTO'){o.items.push(['Estación','automática, sin observador']);i++}
+  for(;i<t.length;i++){const x=t[i];let m;
+    if(/^(NOSIG|BECMG|TEMPO|RMK)$/.test(x)){o.items.push(['Tendencia',t.slice(i).join(' ')]);break}
+    if(m=x.match(/^(\d{3}|VRB)(\d{2,3})(G(\d{2,3}))?(KT|MPS)$/)){const s=m[5]==='MPS'?+m[2]*1.944:+m[2];o.wd=m[1]==='VRB'?null:+m[1];o.ws=Math.round(s);
+      o.items.push(['Viento',(m[1]==='VRB'?'variable':`desde ${m[1]}° (verdadero)`)+` a ${Math.round(s)} kt`+(m[4]?`, ráfagas de ${m[4]} kt`:'')+(o.ws===0?' (calma)':'')]);continue}
+    if(m=x.match(/^(\d{3})V(\d{3})$/)){o.items.push(['Viento variable',`entre ${m[1]}° y ${m[2]}°`]);continue}
+    if(x==='CAVOK'){o.vis=10000;o.items.push(['Visibilidad y nubes','CAVOK: visibilidad 10 km o más, sin nubes por debajo de 5.000 ft ni nubes de tormenta']);continue}
+    if(m=x.match(/^(\d{4})(NDV)?$/)){o.vis=+m[1];o.items.push(['Visibilidad',m[1]==='9999'?'10 km o más':(+m[1]>=5000?(+m[1]/1000)+' km':(+m[1])+' m')]);continue}
+    if(m=x.match(/^(\d+)SM$/)){o.vis=+m[1]*1609;o.items.push(['Visibilidad',m[1]+' millas']);continue}
+    if(m=x.match(/^(FEW|SCT|BKN|OVC)(\d{3})(CB|TCU)?$/)){const h=+m[2]*100;if(/BKN|OVC/.test(m[1]))o.ceil=Math.min(o.ceil,h);o.items.push(['Nubes',`${CL[m[1]]} a ${h.toLocaleString('es-AR')} ft${m[3]==='CB'?' · cumulonimbus (tormenta)':m[3]==='TCU'?' · cúmulos en desarrollo':''}`]);continue}
+    if(m=x.match(/^VV(\d{3})$/)){o.ceil=+m[1]*100;o.items.push(['Visibilidad vertical',+m[1]*100+' ft (cielo invisible)']);continue}
+    if(/^(NSC|NCD|SKC|CLR)$/.test(x)){o.items.push(['Nubes','sin nubes significativas']);continue}
+    if(m=x.match(/^(M?\d{2})\/(M?\d{2})?$/)){const f=v=>v?(v[0]==='M'?-+v.slice(1):+v):null;o.T=f(m[1]);o.Td=f(m[2]);o.items.push(['Temperatura',`${o.T} °C, punto de rocío ${o.Td??'–'} °C`+(o.Td!=null&&o.T-o.Td<=2?' · diferencia chica: posible niebla o neblina':'')]);continue}
+    if(m=x.match(/^Q(\d{4})$/)){o.Q=+m[1];o.items.push(['QNH',m[1]+' hPa']);continue}
+    if(m=x.match(/^A(\d{4})$/)){o.Q=Math.round(+m[1]/100*33.8639);o.items.push(['Altímetro',(+m[1]/100)+' inHg ≈ '+o.Q+' hPa']);continue}
+    if(m=x.match(/^([-+]|VC)?([A-Z]{2})+$/)&&x.length<=9){const pre=x.startsWith('-')?'débil ':x.startsWith('+')?'fuerte ':'';const codes=x.replace(/^[-+]/,'').match(/.{2}/g)||[];const txt=codes.map(c=>WX[c]).filter(Boolean);if(txt.length){o.items.push(['Fenómeno',pre+txt.join(' ')]);continue}}
+    o.items.push(['Sin decodificar',x])}
+  const vmc=(o.vis==null||o.vis>=5000)&&o.ceil>=1500;
+  o.items.push(['Para VFR',vmc?'Techo y visibilidad por encima de la referencia OACI para zona de control (5 km y 1.500 ft).':'Techo o visibilidad por debajo de la referencia OACI para zona de control (5 km y 1.500 ft): revisá los mínimos VMC de la RAAC 91.']);o.vmc=vmc;
+  return o}
+function doDecode(){const lines=$('#fMetar').value.split(/\n+/).filter(l=>l.trim());const res=lines.map(decodeMetar);
+  $('#wxOut').innerHTML=res.map(o=>`<div class="card"><h3>${esc(o.st||'METAR')} <span class="${o.vmc?'ok':'warn'}">${o.vmc?'VMC':'Atención'}</span></h3><div class="k" style="font-family:ui-monospace,monospace;font-size:13px">${esc(o.raw)}</div><dl class="wx">${o.items.map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl></div>`).join('');
+  let used=false;for(const o of res){const a=adOf(o.st);if(a&&o.ws!=null){S.wx[a.i]={d:o.wd??'',s:o.ws};used=true}
+    if(a&&o.T!=null){$('#dElev').value=a.e??'';$('#dT').value=o.T;if(o.Q)$('#dQ').value=o.Q;densAlt()}}
+  if(used){renderPanel();saveDraft()}}
+function densAlt(){const e=+$('#dElev').value,T=$('#dT').value,Q=+$('#dQ').value||1013.25;if($('#dElev').value===''||T===''){$('#dOut').textContent='–';$('#dHint').textContent='';return}
+  const pa=e+(1013.25-Q)*30,isa=15-2*pa/1000,da=pa+120*(+T-isa);$('#dOut').textContent=Math.round(da).toLocaleString('es-AR');
+  $('#dHint').textContent=`Altitud de presión ${Math.round(pa).toLocaleString('es-AR')} ft · ISA a esa altitud ${isa.toFixed(0)} °C. `+(da-e>1500?'Bastante más alta que la elevación: carrera de despegue más larga y menor régimen de ascenso.':'Cálculo aproximado (reglas de 30 ft/hPa y 120 ft/°C).')}
+
+// ---------- formulario ----------
+const FIELDS={fAc:'ac',fRules:'rules',fType:'type',fDate:'date',fEtd:'etd',fDep:'dep',fDest:'dest',fAlt:'alt',fLvl:'lvl',fTas:'tas',fWd:'wd',fWs:'ws',fFob:'fob',fRes:'res',fTaxi:'taxi',fCont:'cont',fPic:'pic',fPob:'pob',fRmk:'rmk',fCorr:'corr',fDur:'dur',fRte:'rte',fI18:'i18'};
+function fillAcSelect(){$('#fAc').innerHTML=aircraft.map(a=>`<option value="${esc(a.reg)}">${esc(a.reg)} · ${esc(a.type)}${a.ejemplo?' (ejemplo)':''}</option>`).join('')}
+function syncForm(){fillAcSelect();for(const [id,k] of Object.entries(FIELDS)){const el=$('#'+id);if(el)el.value=S.f[k]??''}
+  const ac=acCur();$('#fTas').placeholder=ac?ac.tas:'';$('#fFob').placeholder=ac?ac.cap:'';$('#fLocal').checked=!!S.f.local;$('#fDest').disabled=!!S.f.local}
+let fieldSnapT=0;
+for(const [id,k] of Object.entries(FIELDS)){const el=$('#'+id);if(!el)continue;
+  el.addEventListener('input',()=>{if(Date.now()-fieldSnapT>1500)snap();fieldSnapT=Date.now();
+    let v=el.value;if(/^f(Dep|Dest|Alt)$/.test(id)){v=v.split(/\s|—/)[0].toUpperCase()}
+    S.f[k]=v;if(id==='fAc')syncForm();
+    if(/^f(Dep|Dest|Alt|Ac|Tas|Wd|Ws)$/.test(id))renderAll(false);else renderPanel();saveDraft()});
+  if(/^f(Dep|Dest|Alt)$/.test(id))el.addEventListener('change',()=>{el.value=S.f[k];if(adOf(S.f[k]))fitRoute()})}
+$('#fLocal').addEventListener('change',e=>{snap();S.f.local=e.target.checked;syncForm();renderAll(true)});
+$('#adCards').addEventListener('input',e=>{const t=e.target;if(!t.dataset.w)return;const w=S.wx[t.dataset.w]||(S.wx[t.dataset.w]={});w[t.dataset.k]=t.value;
+  clearTimeout(renderAdCards.t);renderAdCards.t=setTimeout(()=>{const id=t.dataset.w,k=t.dataset.k;renderPanel();const n=document.querySelector(`[data-w="${id}"][data-k="${k}"]`);if(n){n.focus();const L_=n.value.length;try{n.setSelectionRange(L_,L_)}catch(_){}}saveDraft()},500)});
+$('#pts').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;snap();
+  if(b.dataset.del!=null)S.wps.splice(+b.dataset.del,1);
+  if(b.dataset.up!=null){const i=+b.dataset.up;if(i>0)[S.wps[i-1],S.wps[i]]=[S.wps[i],S.wps[i-1]]}
+  if(b.dataset.dn!=null){const i=+b.dataset.dn;if(i<S.wps.length-1)[S.wps[i+1],S.wps[i]]=[S.wps[i],S.wps[i+1]]}
+  renderAll(true)});
+$('#pts').addEventListener('change',e=>{const i=e.target.dataset.i;if(i==null)return;snap();S.wps[+i].name=e.target.value.trim().toUpperCase()||S.wps[+i].name;renderAll(true)});
+$$('.tabs button').forEach(b=>b.addEventListener('click',()=>{$$('.tabs button').forEach(x=>x.setAttribute('aria-selected',x===b));$$('.tab').forEach(t=>t.classList.toggle('on',t.id==='t-'+b.dataset.t));$('#panel').scrollTop=0;if(b.dataset.t==='fpl')drawPreview();if(b.dataset.t==='pil')sigInit();if(innerWidth<=900)$('.sum').scrollIntoView({block:'start'})}));
+$('#bUndo').onclick=undo;document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key==='z'&&!/INPUT|TEXTAREA/.test(document.activeElement.tagName)){e.preventDefault();undo()}});
+$('#bAdd').onclick=()=>{addMode=!addMode;$('#bAdd').setAttribute('aria-pressed',addMode)};
+$('#bFit').onclick=fitRoute;
+$('#bDecode').onclick=doDecode;['dElev','dT','dQ'].forEach(id=>$('#'+id).addEventListener('input',densAlt));
+$('#bCopy').onclick=async()=>{try{await navigator.clipboard.writeText($('#fplTxt').textContent);toast('Plan copiado')}catch(_){const r=document.createRange();r.selectNodeContents($('#fplTxt'));const s=getSelection();s.removeAllRanges();s.addRange(r);toast('Texto seleccionado: copialo con Ctrl+C')}};
+$('#bFiled').onclick=()=>{const c=calc(),pts=routePts();if(!pts)return;const d=new Date();
+  S.filed={at:`${pad(d.getDate())}/${pad(d.getMonth()+1)} ${pad(d.getHours())}:${pad(d.getMinutes())}`,pts:pts.map(p=>({name:p.name,lat:p.lat,lon:p.lon})),wps:JSON.parse(JSON.stringify(S.wps)),dist:c.dist,time:c.time};
+  renderAll(true);toast('Marcado como presentado')};
+
+function renderAll(redrawRoute){if(map&&GEO&&redrawRoute!==null)drawRoute();renderPanel();saveDraft()}
+
+// ---------- aeronaves ----------
+let editReg=null;
+const AF={aReg:'reg',aType:'type',aWake:'wake',aEq:'eq',aSur:'sur',aTas:'tas',aBurn:'burn',aCap:'cap',aCol:'col',aBase:'base',aOpr:'opr'};
+function renderAcList(){$('#acList').innerHTML=aircraft.map(a=>`<div class="card row"><div style="flex:1"><b>${esc(a.reg)}</b> · ${esc(a.type)} ${a.ejemplo?'<span class="warn">(ejemplo)</span>':''}<div class="k">${a.tas} kt · ${a.burn} L/h · ${a.cap} L · ${esc(a.eq)}/${esc(a.sur)}</div></div><button class="sm" data-ed="${esc(a.reg)}">Editar</button><button class="sm" data-rm="${esc(a.reg)}">Quitar</button></div>`).join('')||'<p class="hint">Todavía no cargaste aeronaves.</p>'}
+const AFB={aElt:'elt',aVhf:'vhf',aUhf:'uhf',aSP:'sP',aSD:'sD',aSM:'sM',aSJ:'sJ',aJk:'jk',aJL:'jL',aJF:'jF',aDcov:'dCov'},AFX={aDn:'dN',aDc:'dCap',aDcol:'dCol',aNrmk:'nRmk'};
+function acForm(a){editReg=a?a.reg:null;$('#acFormTitle').textContent=a?'Editar '+a.reg:'Nueva aeronave';for(const [id,k] of Object.entries(AF))$('#'+id).value=a?(a[k]??''):(k==='wake'?'L':'');
+  for(const [id,k] of Object.entries(AFB))$('#'+id).checked=a?!!a[k]:(k==='elt'||k==='vhf');for(const [id,k] of Object.entries(AFX))$('#'+id).value=a?(a[k]??''):''}
+$('#bAc').onclick=()=>{renderAcList();acForm(null);$('#mAc').classList.add('on')};
+$('#acList').addEventListener('click',e=>{const ed=e.target.dataset.ed,rm=e.target.dataset.rm;if(ed)acForm(aircraft.find(a=>a.reg===ed));
+  if(rm){aircraft=aircraft.filter(a=>a.reg!==rm);store.saveAc();renderAcList();if(S.f.ac===rm)S.f.ac=aircraft[0]?.reg||'';syncForm();renderAll(false)}});
+$('#aNew').onclick=()=>acForm(null);
+$('#aSave').onclick=()=>{const a={};for(const [id,k] of Object.entries(AF))a[k]=$('#'+id).value.trim();for(const [id,k] of Object.entries(AFB))a[k]=$('#'+id).checked;for(const [id,k] of Object.entries(AFX))a[k]=$('#'+id).value.trim();
+  a.reg=a.reg.toUpperCase();a.type=a.type.toUpperCase();a.eq=(a.eq||'V').toUpperCase();a.sur=(a.sur||'N').toUpperCase();a.base=(a.base||'').toUpperCase();a.col=a.col.toUpperCase();a.opr=(a.opr||'').toUpperCase().replace(/^OPR\/?\s*/,'');
+  a.tas=+a.tas;a.burn=+a.burn;a.cap=+a.cap;
+  if(!a.reg||!a.type||!a.tas||!a.burn||!a.cap){toast('Completá matrícula, tipo, velocidad, consumo y combustible');return}
+  aircraft=aircraft.filter(x=>x.reg!==editReg&&x.reg!==a.reg&&!x.ejemplo);aircraft.push(a);aircraft.sort((p,q)=>p.reg.localeCompare(q.reg));
+  store.saveAc();S.f.ac=a.reg;if(a.base&&adOf(a.base)&&!S.f.dep)S.f.dep=a.base;syncForm();renderAll(false);renderAcList();acForm(null);toast('Aeronave guardada')};
+$$('[data-close]').forEach(b=>b.onclick=()=>b.closest('.modal').classList.remove('on'));
+$$('.modal').forEach(m=>m.addEventListener('click',e=>{if(e.target===m)m.classList.remove('on')}));
+
+// ---------- planes ----------
+let plans=[];
+function renderPlans(){$('#planList').innerHTML=plans.length?plans.slice().sort((a,b)=>(b.savedAt||'').localeCompare(a.savedAt||'')).map(p=>`<div class="card row"><div style="flex:1"><b>${esc(p.name||'Sin nombre')}</b><div class="k">${esc(p.f.dep)} → ${esc(p.f.local?p.f.dep:p.f.dest)} · ${esc(p.f.ac)} · ${esc((p.savedAt||'').slice(0,16).replace('T',' '))}</div></div><button class="sm" data-ld="${esc(p.id)}">Abrir</button><button class="sm" data-dl="${esc(p.id)}">Borrar</button></div>`).join(''):'<p class="hint">No hay planes guardados.</p>'}
+$('#bPlans').onclick=()=>{$('#pName').value=S.name||defaultName();renderPlans();$('#mPlans').classList.add('on')};
+const defaultName=()=>`${S.f.dep||''}-${S.f.local?S.f.dep:S.f.dest||''} ${S.f.date||''}`;
+async function savePlan(name){S.name=name||S.name||defaultName();const d=new Date();S.savedAt=d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'T'+pad(d.getHours())+':'+pad(d.getMinutes());
+  const copy=JSON.parse(JSON.stringify(S));plans=plans.filter(p=>p.id!==S.id);plans.push(copy);await store.savePlan(copy);toast('Plan guardado')}
+$('#bSave').onclick=()=>savePlan();
+$('#bExport').onclick=()=>exportAll();
+$('#upBackup').addEventListener('change',e=>{const f=e.target.files&&e.target.files[0];e.target.value='';if(f)importAll(f)});
+$('#pSave').onclick=async()=>{await savePlan($('#pName').value.trim());renderPlans()};
+$('#pNew').onclick=()=>{snap();S=blankPlan();S.wps=[];S.f.ac=aircraft[0]?.reg||'';const ac=acCur();if(ac?.base)S.f.dep=ac.base;S.f.dest='';S.f.alt='';syncForm();renderAll(true);$('#mPlans').classList.remove('on')};
+$('#planList').addEventListener('click',async e=>{const ld=e.target.dataset.ld,dl=e.target.dataset.dl;
+  if(ld){snap();S=JSON.parse(JSON.stringify(plans.find(p=>p.id===ld)));S.wx=S.wx||{};syncForm();renderAll(true);fitRoute();$('#mPlans').classList.remove('on')}
+  if(dl){plans=plans.filter(p=>p.id!==dl);await store.delPlan(dl);renderPlans()}});
+
+// ---------- almacenamiento ----------
+const LS={get(k){try{return JSON.parse(localStorage.getItem(k))}catch(_){return null}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(_){}}};
+// Documentos grandes (CMA, licencia) en IndexedDB; el resto en localStorage. Todo queda en este dispositivo.
+const IDB={p:null,db(){return this.p||(this.p=new Promise((res,rej)=>{const r=indexedDB.open('plan-de-vuelo',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)}))},
+  async get(k){const d=await this.db();return new Promise((res,rej)=>{const r=d.transaction('kv').objectStore('kv').get(k);r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})},
+  async set(k,v){const d=await this.db();return new Promise((res,rej)=>{const t=d.transaction('kv','readwrite');v==null?t.objectStore('kv').delete(k):t.objectStore('kv').put(v,k);t.oncomplete=()=>res();t.onerror=()=>rej(t.error)})}};
+const store={
+  async saveAc(){LS.set('pv-ac',aircraft.filter(a=>!a.ejemplo))},
+  async savePlan(p){const all=LS.get('pv-plans')||[];LS.set('pv-plans',[...all.filter(x=>x.id!==p.id),p])},
+  async delPlan(id){LS.set('pv-plans',(LS.get('pv-plans')||[]).filter(x=>x.id!==id))}};
+function status(t){$('#status').textContent=t}
+let draftT=0;function saveDraft(){clearTimeout(draftT);draftT=setTimeout(()=>LS.set('pv-draft',S),400)}
+async function connect(){try{if(navigator.storage&&navigator.storage.persist)await navigator.storage.persist()}catch(_){}
+  const upd=()=>status(navigator.onLine?'En este dispositivo · con señal':'En este dispositivo · sin señal');upd();addEventListener('online',upd);addEventListener('offline',upd)}
+
+// ---------- piloto, documentos y firma ----------
+let PROF={pic:'',filed:'',sig:'',lic:'',tel:''}, DOCS={cma:null,lic:null}; // doc: {type:'jpg'|'pdf', b64, w, h, name}
+const b64ToBytes=b=>{const s=atob(b),u=new Uint8Array(s.length);for(let i=0;i<s.length;i++)u[i]=s.charCodeAt(i);return u};
+const bytesToB64=u=>{let s='';for(let i=0;i<u.length;i+=0x8000)s+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000));return btoa(s)};
+const docStore={
+  async saveProf(){LS.set('pv-prof',PROF)},
+  async saveDoc(key){try{await IDB.set('doc-'+key,DOCS[key]||null)}catch(_){toast('No se pudo guardar el documento en este dispositivo')}}};
+async function loadLocalDocs(){const p=LS.get('pv-prof');if(p)PROF=Object.assign(PROF,p);
+  for(const k of ['cma','lic']){try{const d=await IDB.get('doc-'+k);if(d&&d.b64)DOCS[k]=d}catch(_){}}
+  renderProf();schedPrev()}
+function renderProf(){$('#prPic').value=PROF.pic||'';$('#prFiled').value=PROF.filed||'';$('#prLic').value=PROF.lic||'';$('#prTel').value=PROF.tel||'';
+  for(const [k,id] of [['cma','#dbCma'],['lic','#dbLic']]){const d=DOCS[k],el=$(id);
+    if(!d){el.innerHTML='<span class="k">Todavía no lo cargaste.</span>';continue}
+    el.innerHTML=(d.type==='pdf'?`<span class="badge ap" style="width:auto;padding:0 8px;border-radius:6px">PDF</span> <span>${esc(d.name||'documento.pdf')}</span>`:`<img alt="Vista previa" src="data:image/jpeg;base64,${d.b64}">`)+`<button class="sm" data-rmdoc="${k}">Quitar</button>`}
+  $('#sigState').textContent=PROF.sig?'Firma guardada.':'Sin firma guardada.'}
+const PRK={prPic:'pic',prFiled:'filed',prLic:'lic',prTel:'tel'};Object.keys(PRK).forEach(id=>$('#'+id).addEventListener('input',e=>{PROF[PRK[id]]=e.target.value.toUpperCase();renderPanel();clearTimeout(renderProf.t);renderProf.t=setTimeout(()=>{docStore.saveProf();schedPrev()},700)}));
+document.addEventListener('click',e=>{const k=e.target.dataset&&e.target.dataset.rmdoc;if(!k)return;DOCS[k]=null;docStore.saveDoc(k);renderProf();schedPrev()});
+function imgToJpeg(file){return new Promise((res,rej)=>{const url=URL.createObjectURL(file),im=new Image();im.onload=()=>{const M=1800,sc=Math.min(1,M/Math.max(im.naturalWidth,im.naturalHeight));const c=document.createElement('canvas');c.width=Math.round(im.naturalWidth*sc);c.height=Math.round(im.naturalHeight*sc);const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(url);res({type:'jpg',b64:c.toDataURL('image/jpeg',.82).split(',')[1],w:c.width,h:c.height,name:file.name})};im.onerror=()=>{URL.revokeObjectURL(url);rej()};im.src=url})}
+async function onUpload(key,input){const f=input.files&&input.files[0];input.value='';if(!f)return;
+  try{let d;if(f.type==='application/pdf'||/\.pdf$/i.test(f.name)){if(f.size>4e6){toast('El PDF es muy grande (máximo 4 MB)');return}d={type:'pdf',b64:bytesToB64(new Uint8Array(await f.arrayBuffer())),name:f.name}}
+    else d=await imgToJpeg(f);DOCS[key]=d;renderProf();toast('Documento cargado');await docStore.saveDoc(key);schedPrev()}
+  catch(_){toast('No se pudo leer el archivo. Probá con una foto JPG o PNG.')}}
+$('#upCma').addEventListener('change',e=>onUpload('cma',e.target));$('#upLic').addEventListener('change',e=>onUpload('lic',e.target));
+// firma
+let sigReady=false,sigDirty=false;
+function sigInit(){if(sigReady)return;sigReady=true;const c=$('#sigPad'),g=c.getContext('2d');g.lineCap='round';g.lineJoin='round';g.lineWidth=4;g.strokeStyle='#0b1f4d';
+  if(PROF.sig){const im=new Image();im.onload=()=>g.drawImage(im,(c.width-im.width)/2,(c.height-im.height)/2);im.src=PROF.sig}
+  let down=false,last=null;const pos=e=>{const r=c.getBoundingClientRect();return [(e.clientX-r.left)*c.width/r.width,(e.clientY-r.top)*c.height/r.height]};
+  c.addEventListener('pointerdown',e=>{down=true;last=pos(e);try{c.setPointerCapture(e.pointerId)}catch(_){}e.preventDefault()});
+  c.addEventListener('pointermove',e=>{if(!down)return;const p=pos(e);g.beginPath();g.moveTo(last[0],last[1]);g.lineTo(p[0],p[1]);g.stroke();last=p;sigDirty=true;e.preventDefault()});
+  const up=()=>{down=false};c.addEventListener('pointerup',up);c.addEventListener('pointercancel',up)}
+$('#sigClear').onclick=()=>{const c=$('#sigPad');c.getContext('2d').clearRect(0,0,c.width,c.height);sigDirty=true};
+$('#sigSave').onclick=async()=>{const c=$('#sigPad'),g=c.getContext('2d'),d=g.getImageData(0,0,c.width,c.height).data;let x0=c.width,y0=c.height,x1=-1,y1=-1;
+  for(let y=0;y<c.height;y++)for(let x=0;x<c.width;x++)if(d[(y*c.width+x)*4+3]>20){if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y}
+  if(x1<0){PROF.sig='';await docStore.saveProf();renderProf();schedPrev();toast('Firma borrada');return}
+  const t=document.createElement('canvas');t.width=x1-x0+12;t.height=y1-y0+12;t.getContext('2d').drawImage(c,x0-6,y0-6,t.width,t.height,0,0,t.width,t.height);
+  PROF.sig=t.toDataURL('image/png');sigDirty=false;await docStore.saveProf();renderProf();schedPrev();toast('Firma guardada')};
+
+const ARO={"SARC":["accrr","(+54 379) 4458844"],"SARE":["acsis","(+54 362) 4436280 int. 32146 / 32151"],"SARF":["acfsa","(+54 370) 4454448"],"SARI":["acigu","(+54 3757) 564632 / (+54 3757) 530075 / (+54 11) 36701386"],"SARL":["aclib","(+54 362) 4436291-2-3 int. 32933"],"SARP":["acpos","(+54 376) 4451903"],"SATG":["acgoy","(+54 3624) 436291-2-3 int. 32972"],"SATR":["acrta","(+54 9 11) 60067345 / (+54 3624) 436291-2-3 int. 32941"],"SACO":["accba","(+54 351) 4756428"],"SANC":["accat","(+54 383) 4453686"],"SANE":["acsde","(+54 385) 4340710 int. 36960"],"SANL":["aclar","(+54 380) 4439211"],"SANT":["actuc","(+54 381) 4511036 / (+54 381) 4260756 int. 52311"],"SAOS":["acsrc","(+54 9 351) 2921338"],"SASA":["acsal","(+54 387) 4375113 int. 52643 / 52648"],"SASJ":["acjuj","(+54 388) 4911102 int. 36970"],"SANR":["actrh","(+54 11) 44802211/9 int. 36926"],"SAOC":["acrcu","(+54 358) 4970883"],"SANU":["acjua","(+54 264) 4250400 int. 47614"],"SAME":["acdoz","(+54 261) 4487486 int. 65413 / 65337"],"SAMM":["acmlg","(+54 260) 4471265 int. 65512 / 65930"],"SAMR":["acsra","(+54 260) 4430703"],"SAOU":["acuis","(+54 266) 4423047 int. 36910"],"SAOR":["acryd","(+54 11) 54910878"],"SAVC":["accrv","(+54 297) 4549439 int. 50356"],"SAVE":["acesq","(+54 294) 5451354 int. 45304 / 45300"],"SAVT":["actre","(+54 280) 4421009 int. 46309"],"SAVV":["acvie","(+54 2920) 424416 int. 46203 / 46204"],"SAVY":["acdry","(+54 280) 4475938"],"SAWC":["aceca","(+54 2902) 492051 / 493702 int. 42603 / 42604"],"SAWE":["acgde","(+54 2964) 492351 int. 44209"],"SAWH":["acusu","(+54 2901) 434390 / (+54 11) 44802385 int. 44306"],"SAWG":["acgal","(+54 2966) 442044"],"SAAC":["acdia","(+54 345) 4252319"],"SAAP":["acpar","(+54 343) 4261914 int. 67324 / 67325"],"SAAR":["acros","(+54 341) 4513202 int. 1120 / 1134 / (+54 341) 5038804"],"SAAV":["acsvo","(+54 342) 4995065 int. 67600"],"SABE":["acaer","(+54 11) 45141513"],"SADM":["acmor","(+54 11) 46279402 / móvil (+54 9 11) 41792087"],"SADF":["acfdo","(+54 11) 45800261"],"SADP":["acpal","(+54 11) 60064271"],"SAEZ":["aceze","(+54 11) 44800331 int. 57330"],"SAZB":["acbca","(+54 351) 4756428 int. 36428"],"SAZM":["acmdp","(+54 223) 4786444 int. 53530"],"SAZN":["acneu","(+54 299) 4440104 int. 68108"],"SAZR":["acosa","(+54 2954) 426664 int. 57064"],"SAZS":["acbar","(+54 294) 4405030/29 int. 57870"],"SAZT":["acdil","(+54 249) 4440043 / móvil (+54 9 11) 65290132"],"SAZY":["acchp","(+54 297) 2428398 int. 57975"],"SADJ":["aceno",""]}; // AIC A 08/2025 Anexo ALFA (SADJ: listado EANA de correos)
+// ---------- formulario OACI (posiciones en píxeles de la imagen oficial 1035x1441) ----------
+// Formulario EANA en blanco (imagen de página completa 1240x1754 px, 150 ppp). Coordenadas en píxeles de esa imagen.
+const FX=0,FT=0,FW=595.28,FH=841.89,SX=FW/1240,SY=FH/1754,PW=595.28,PH=841.89,FORM_IMG='data/formulario-eana.jpg';
+function eetOf(c){return isFinite(c.time)&&c.time>0?hhmm4(c.time):''}
+function layout(){const ac=acCur(),pts=routePts(),c=calc(),ops=[];if(!ac||!pts)return {ops,c};
+  const u=etdUTC(),dep=pts[0].ap,dst=pts[pts.length-1].ap,alt=adOf(S.f.alt),icao=a=>a&&/^SA[A-Z]{2}$/.test(a.i)?a.i:'ZZZZ';
+  const cells=(b,n,s)=>ops.push({k:'cells',b,n,s:String(s||'').toUpperCase()}),box=(b,s)=>ops.push({k:'cells',b,n:1,s:String(s||'').toUpperCase()}),x=b=>ops.push({k:'x',b}),txt=(b,s)=>ops.push({k:'text',b,s:String(s||'').toUpperCase()});
+  cells([373,637,409,436],7,ac.reg.replace(/[^A-Z0-9]/gi,''));box([825,859,409,436],S.f.rules);box([1048,1082,409,436],S.f.type);
+  cells([299,448,496,524],4,ac.type);box([619,653,496,524],ac.wake);
+  ops.push({k:'center',b:[704,1010,496,524],s:(ac.eq||'V').toUpperCase()});ops.push({k:'center',b:[1036,1141,496,524],s:(ac.sur||'N').toUpperCase()});
+  cells([336,485,572,600],4,icao(dep));cells([751,896,572,600],4,pad(u.getUTCHours())+pad(u.getUTCMinutes()));
+  const tas=Math.round(+S.f.tas||ac.tas||100);cells([78,259,660,686],5,'N'+pad(tas,4));cells([336,525,660,686],5,(S.f.lvl||'VFR').toUpperCase());
+  ops.push({k:'flow',rows:[[605,1191,660,686],[42,1191,689,715],[42,1191,719,745],[42,1191,748,774],[42,1117,777,804]],s:route15()});
+  cells([188,333,870,897],4,icao(dst));cells([451,599,870,897],4,eetOf(c));if(alt&&alt.i!==dst.i)cells([714,859,870,897],4,icao(alt));
+  ops.push({k:'flow',rows:[[116,1191,945,971],[42,1191,975,1001],[42,1191,1004,1030],[42,1117,1033,1060]],s:item18()});
+  ops.push({k:'center',b:[114,259,1171,1198],s:hhmm4(Math.max(0,c.endur))});ops.push({k:'center',b:[411,525,1171,1198],s:String(+S.f.pob||1)});
+  const L=(x0,x1,y0,y1)=>x([x0,x1,y0,y1]);
+  if(!ac.uhf)L(898,932,1171,1198);if(!ac.vhf)L(972,1006,1171,1198);if(!ac.elt)L(1044,1078,1171,1198);
+  const SY0=1276,SY1=1304,sv={S:[151,185],P:[225,259],D:[297,336],M:[369,409],J:[441,479]},anyS=ac.sP||ac.sD||ac.sM||ac.sJ;
+  const sl=(x0,x1,yc)=>ops.push({k:'sl',b:[x0,x1,yc-17,yc+17]});
+  if(!anyS){sl(74,119,1290)}else{if(!ac.sP)L(...sv.P,SY0,SY1);if(!ac.sD)L(...sv.D,SY0,SY1);if(!ac.sM)L(...sv.M,SY0,SY1);if(!ac.sJ)L(...sv.J,SY0,SY1)}
+  const jk={J:[601,639],L:[714,748],F:[823,861],U:[935,973],V:[1046,1084]};
+  if(!ac.jk){sl(542,589,1288)}else{if(!ac.jL)L(...jk.L,SY0,SY1);if(!ac.jF)L(...jk.F,SY0,SY1);L(...jk.U,SY0,SY1);L(...jk.V,SY0,SY1)}
+  if(!(+ac.dN>0)){sl(36,76,1394);sl(466,513,1392)}else{cells([151,222,1381,1408],2,pad(+ac.dN,2));cells([299,448,1381,1408],3,pad(+ac.dCap||0,3));if(!ac.dCov)L(526,564,1380,1409);txt([681,1006,1381,1408],ac.dCol)}
+  txt([155,1154,1456,1484],ac.col);
+  if(nLine())txt([155,1043,1520,1547],nLine());else L(77,115,1518,1549);
+  txt([155,820,1584,1611],picLine());
+  txt([60,440,1640,1668],PROF.filed||'');
+  if(PROF.sig)ops.push({k:'sig',b:[740,1185,1634,1690]});
+  return {ops,c}}
+const pX=x=>FX+x*SX, pYt=y=>FT+y*SY; // y desde arriba, en puntos
+function fitSize(h,w,n){return Math.min(h*SY*0.72,w*SX/n/0.62,10.5)}
+function wrapFlow(rows,s,size){const out=[];const words=s.split(' ');let ri=0,line='';const cap=r=>Math.floor(((r[1]-r[0])*SX-4)/(size*0.6));
+  for(const w of words){if(ri>=rows.length)break;const t=line?line+' '+w:w;if(t.length<=cap(rows[ri]))line=t;else{out.push([rows[ri],line]);ri++;line=w}}
+  if(ri<rows.length&&line)out.push([rows[ri],line]);return out}
+function eachOp(ops,fn){for(const o of ops){
+  if(o.k==='cells'){const [x0,x1,y0,y1]=o.b,cw=(x1-x0)/o.n,size=fitSize(y1-y0,cw,1);for(let i=0;i<Math.min(o.n,o.s.length);i++){const ch=o.s[i];if(ch===' ')continue;fn('t',{x:pX(x0+cw*(i+.5))-size*0.3,y:pYt((y0+y1)/2)+size*0.36,s:ch,size})}}
+  else if(o.k==='text'){const [x0,x1,y0,y1]=o.b,size=Math.min(fitSize(y1-y0,1e9,1),8.5);let s=o.s;const cap=Math.floor(((x1-x0)*SX-4)/(size*0.6));if(s.length>cap)s=s.slice(0,cap);fn('t',{x:pX(x0)+2,y:pYt((y0+y1)/2)+size*0.36,s,size})}
+  else if(o.k==='center'){const [x0,x1,y0,y1]=o.b,size=fitSize(y1-y0,1e9,1),w=o.s.length*size*0.6;fn('t',{x:pX((x0+x1)/2)-w/2,y:pYt((y0+y1)/2)+size*0.36,s:o.s,size})}
+  else if(o.k==='flow'){const size=9;for(const [r,line] of wrapFlow(o.rows,o.s,size))fn('t',{x:pX(r[0])+2,y:pYt((r[2]+r[3])/2)+size*0.36,s:line,size})}
+  else if(o.k==='x'){const [x0,x1,y0,y1]=o.b;fn('l',{a:[pX(x0),pYt(y0)],b:[pX(x1),pYt(y1)]});fn('l',{a:[pX(x0),pYt(y1)],b:[pX(x1),pYt(y0)]})}
+  else if(o.k==='sl'){const [x0,x1,y0,y1]=o.b;fn('l',{a:[pX(x0),pYt(y1)],b:[pX(x1),pYt(y0)]})}
+  else if(o.k==='sig'){const [x0,x1,y0,y1]=o.b;fn('sig',{x:pX(x0),y:pYt(y0),w:(x1-x0)*SX,h:(y1-y0)*SY})}}}
+function missingList(){const m=[],ac=acCur();if(!ac||ac.ejemplo)m.push('Cargá tu aeronave real en «Mis aeronaves».');if(!routePts())m.push('Falta origen o destino.');
+  if(!(S.f.pic||PROF.pic))m.push('Falta el nombre del piloto al mando (pestaña Piloto).');if(!PROF.sig)m.push('Falta tu firma (pestaña Piloto).');
+  if(!DOCS.cma)m.push('Falta el CMA (pestaña Piloto).');if(!DOCS.lic)m.push('Falta la licencia (pestaña Piloto).');return m}
+// vista previa
+let formImg=null,prevT=0;
+function loadFormImg(){return formImg?Promise.resolve(formImg):new Promise(r=>{const im=new Image();im.onload=()=>{formImg=im;r(im)};im.onerror=()=>r(null);im.src=FORM_IMG})}
+function schedPrev(){clearTimeout(prevT);prevT=setTimeout(()=>{if($('#t-fpl').classList.contains('on'))drawPreview()},250)}
+let sigImg=null,sigSrc='';
+async function drawPreview(){const im=await loadFormImg();const cv=$('#formPrev');if(!cv)return;const K=2;cv.width=PW*K;cv.height=PH*K;const g=cv.getContext('2d');
+  g.fillStyle='#fff';g.fillRect(0,0,cv.width,cv.height);if(im)g.drawImage(im,FX*K,FT*K,FW*K,FH*K);
+  if(PROF.sig&&sigSrc!==PROF.sig){sigSrc=PROF.sig;sigImg=await new Promise(r=>{const i=new Image();i.onload=()=>r(i);i.onerror=()=>r(null);i.src=PROF.sig})}
+  const {ops}=layout();g.fillStyle='#000';g.strokeStyle='#000';g.lineWidth=1.3*K;
+  eachOp(ops,(k,o)=>{if(k==='t'){g.font=`bold ${o.size*K}px "Courier New",Courier,monospace`;g.fillText(o.s,o.x*K,o.y*K)}
+    else if(k==='l'){g.beginPath();g.moveTo(o.a[0]*K,o.a[1]*K);g.lineTo(o.b[0]*K,o.b[1]*K);g.stroke()}
+    else if(k==='sig'&&sigImg){const r=Math.min(o.w/sigImg.width,o.h/sigImg.height);const w=sigImg.width*r,h=sigImg.height*r;g.drawImage(sigImg,(o.x+(o.w-w)/2)*K,(o.y+(o.h-h)/2)*K,w*K,h*K)}});
+  const m=missingList();$('#pdfMissing').innerHTML=m.map(t=>`<div>${esc(t)}</div>`).join('');renderSend();schedPdf()}
+function renderSend(){const el=$('#sendBox');const d=(S.f.dep||'').toUpperCase(),a=ARO[d],ac=acCur(),reg=ac?ac.reg.replace(/[^A-Z0-9]/gi,'').toUpperCase():'';
+  if(!a){el.innerHTML=`<h3>Presentación por correo</h3><div class="hint">${esc(d||'Este aeródromo')} no figura en el listado de oficinas ARO/AIS de la AIC A 08/2025. Se envía a la oficina ARO/AIS más cercana que esté prestando servicio.</div>`;return}
+  const mail=a[0]+'@eana.com.ar';
+  el.innerHTML=`<h3>Presentación por correo · ${esc(d)}</h3>
+  <div class="row" style="justify-content:space-between"><div><span class="k">Para</span> <b>${esc(mail)}</b></div><button class="sm" data-cp="${esc(mail)}">Copiar</button></div>
+  <div class="row" style="justify-content:space-between;margin-top:4px"><div><span class="k">Asunto</span> <b>${esc(reg)}</b></div><button class="sm" data-cp="${esc(reg)}">Copiar</button></div>
+  ${a[1]?`<div style="margin-top:4px"><span class="k">Teléfono para confirmar</span> <b>${esc(a[1])}</b></div>`:''}
+  <div class="hint" style="margin-top:6px">Según la AIC A 08/2025: el plan va firmado y en PDF a la oficina ARO/AIS del aeródromo de salida, con la matrícula en el asunto. Después hay que llamar para confirmar que lo recibieron y lo aceptaron, y guardar el formulario durante un año.</div>`}
+document.addEventListener('click',async e=>{const v=e.target.dataset&&e.target.dataset.cp;if(v==null)return;try{await navigator.clipboard.writeText(v);toast('Copiado')}catch(_){toast(v)}});
+
+// PDF
+let pdfLibP=null;
+function loadPdfLib(){return pdfLibP||(pdfLibP=new Promise((res,rej)=>{if(window.PDFLib)return res(window.PDFLib);const sc=document.createElement('script');sc.src='vendor/pdf-lib.min.js';sc.onload=()=>res(window.PDFLib);sc.onerror=()=>{pdfLibP=null;rej()};document.head.appendChild(sc)}))}
+async function buildPdf(){const L=await loadPdfLib(),doc=await L.PDFDocument.create();doc.setTitle('Plan de vuelo');
+  const page=doc.addPage([PW,PH]),fb=await (await fetch(FORM_IMG)).arrayBuffer(),fimg=await doc.embedJpg(fb);
+  page.drawImage(fimg,{x:FX,y:PH-FT-FH,width:FW,height:FH});const font=await doc.embedFont(L.StandardFonts.CourierBold),ink=L.rgb(0,0,0);
+  let sig=null;if(PROF.sig)sig=await doc.embedPng(b64ToBytes(PROF.sig.split(',')[1]));
+  const {ops}=layout();
+  eachOp(ops,(k,o)=>{if(k==='t'){const s=o.s.normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^\x20-\x7E]/g,'');page.drawText(s,{x:o.x,y:PH-o.y,size:o.size,font,color:ink})}
+    else if(k==='l')page.drawLine({start:{x:o.a[0],y:PH-o.a[1]},end:{x:o.b[0],y:PH-o.b[1]},thickness:1.2,color:ink});
+    else if(k==='sig'&&sig){const r=Math.min(o.w/sig.width,o.h/sig.height),w=sig.width*r,h=sig.height*r;page.drawImage(sig,{x:o.x+(o.w-w)/2,y:PH-o.y-o.h+(o.h-h)/2,width:w,height:h})}});
+  // documentos
+  const imgs=[],pdfs=[];for(const [k,lab] of [['cma','Certificado Médico Aeronáutico'],['lic','Licencia']]){const d=DOCS[k];if(!d)continue;if(d.type==='pdf')pdfs.push(d);else imgs.push([d,lab])}
+  if(imgs.length){const pg=doc.addPage([PW,PH]),M=30,gap=16,slotH=(PH-2*M-gap*(imgs.length-1))/imgs.length;
+    for(let i=0;i<imgs.length;i++){const [d,lab]=imgs[i],im=await doc.embedJpg(b64ToBytes(d.b64));const top=PH-M-i*(slotH+gap),r=Math.min((PW-2*M)/im.width,slotH/im.height),w=im.width*r,h=im.height*r;
+      pg.drawImage(im,{x:(PW-w)/2,y:top-h-(slotH-h)/2,width:w,height:h})}}
+  for(const d of pdfs){try{const src=await L.PDFDocument.load(b64ToBytes(d.b64),{ignoreEncryption:true});const cp=await doc.copyPages(src,src.getPageIndices());cp.forEach(p=>doc.addPage(p))}catch(_){toast('No se pudo incluir uno de los PDF cargados')}}
+  return await doc.save()}
+function pdfName(){const ac=acCur(),u=etdUTC();return `${(ac?ac.reg:'').replace(/[^A-Z0-9]/gi,'').toUpperCase()}-${(S.f.dep||'').toUpperCase()}${pad(u.getUTCHours())}${pad(u.getUTCMinutes())}-${(S.f.local?S.f.dep:S.f.dest||'').toUpperCase()}_${pad(u.getUTCDate())}${pad(u.getUTCMonth()+1)}${String(u.getUTCFullYear()).slice(2)}.pdf`}
+// El PDF se arma por adelantado: iPad y Android solo permiten abrir «Compartir» justo después del toque.
+let pdfCache={key:'',file:null,busy:null};
+const pdfKey=()=>JSON.stringify([S.f,S.wps,PROF,acCur(),!!DOCS.cma,!!DOCS.lic,DOCS.cma&&DOCS.cma.b64.length,DOCS.lic&&DOCS.lic.b64.length]);
+function prepPdf(){const k=pdfKey();if(pdfCache.key===k&&pdfCache.file)return Promise.resolve(pdfCache.file);if(pdfCache.busy&&pdfCache.busyKey===k)return pdfCache.busy;
+  pdfCache.busyKey=k;pdfCache.busy=buildPdf().then(bytes=>{const f=new File([bytes],pdfName(),{type:'application/pdf'});if(pdfKey()===k){pdfCache.key=k;pdfCache.file=f}pdfCache.busy=null;return f}).catch(e=>{pdfCache.busy=null;throw e});return pdfCache.busy}
+let prepT=0;function schedPdf(){clearTimeout(prepT);prepT=setTimeout(()=>{if(acCur()&&routePts())prepPdf().catch(()=>{})},900)}
+function saveBlob(f){const u=URL.createObjectURL(f),a=document.createElement('a');a.href=u;a.download=f.name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000)}
+$('#bPdf').onclick=async()=>{const st=$('#pdfState');try{st.textContent='Armando el PDF…';const f=await prepPdf();saveBlob(f);st.textContent='PDF guardado: '+f.name}catch(_){st.textContent='No se pudo generar el PDF.'}};
+$('#bShare').onclick=async()=>{const st=$('#pdfState'),k=pdfKey(),ready=pdfCache.key===k&&pdfCache.file;
+  if(!ready){st.textContent='Armando el PDF… tocá «Enviar por mail» de nuevo en un segundo.';prepPdf().then(()=>{st.textContent='PDF listo. Tocá «Enviar por mail».'}).catch(()=>{st.textContent='No se pudo generar el PDF.'});return}
+  const f=pdfCache.file,a=ARO[(S.f.dep||'').toUpperCase()],mail=a?a[0]+'@eana.com.ar':'',ac=acCur(),reg=ac?ac.reg.replace(/[^A-Z0-9]/gi,'').toUpperCase():'';
+  if(navigator.canShare&&navigator.canShare({files:[f]})){
+    try{await navigator.share({files:[f],title:reg,text:`Plan de vuelo ${reg}${mail?' · enviar a '+mail:''}`});st.textContent=mail?`En el mail poné como destinatario ${mail} y en el asunto ${reg}.`:'Listo.'}
+    catch(e){if(e&&e.name==='AbortError')st.textContent='Envío cancelado.';else{saveBlob(f);st.textContent='Este equipo no deja compartir el archivo: se guardó el PDF para adjuntarlo a mano.'}}}
+  else{saveBlob(f);st.textContent='Este equipo no deja compartir el archivo: se guardó el PDF para adjuntarlo a mano'+(mail?' a '+mail:'')+'.'}};
+
+// ---------- respaldo (pasar datos entre equipos) ----------
+async function exportAll(){const docs={};for(const k of ['cma','lic'])docs[k]=DOCS[k]||null;
+  const data={app:'plan-de-vuelo',v:1,fecha:new Date().toISOString(),aircraft:aircraft.filter(a=>!a.ejemplo),plans,prof:PROF,docs,draft:S};
+  const f=new File([JSON.stringify(data)],`respaldo-plan-de-vuelo-${todayLocal()}.json`,{type:'application/json'});
+  if(navigator.canShare&&navigator.canShare({files:[f]})){try{await navigator.share({files:[f],title:'Respaldo plan de vuelo'});return}catch(e){if(e&&e.name==='AbortError')return}}saveBlob(f)}
+async function importAll(file){try{const d=JSON.parse(await file.text());if(d.app!=='plan-de-vuelo')throw 0;
+  if(Array.isArray(d.aircraft)&&d.aircraft.length){aircraft=d.aircraft;store.saveAc()}
+  if(Array.isArray(d.plans)){const ids=new Set(plans.map(p=>p.id));for(const p of d.plans)if(!ids.has(p.id))plans.push(p);LS.set('pv-plans',plans)}
+  if(d.prof){PROF=Object.assign(PROF,d.prof);docStore.saveProf()}
+  for(const k of ['cma','lic'])if(d.docs&&d.docs[k]){DOCS[k]=d.docs[k];await docStore.saveDoc(k)}
+  if(!aircraft.find(a=>a.reg===S.f.ac))S.f.ac=aircraft[0]?.reg||'';syncForm();renderProf();renderAll(true);renderPlans();toast('Respaldo importado')}
+  catch(_){toast('El archivo no es un respaldo de esta app')}}
+
+// ---------- clima en vivo (aviationweather.gov, consultado directo desde el equipo) ----------
+let WXS=LS.get('pv-wx')||{ts:0,metar:{},taf:{},err:''};
+function wxIds(){const ids=[];const add=a=>{if(a&&/^SA[A-Z]{2}$/.test(a.i)&&!ids.includes(a.i))ids.push(a.i)};
+  add(adOf(S.f.dep));add(adOf(S.f.local?S.f.dep:S.f.dest));add(adOf(S.f.alt));
+  const pts=routePts();if(pts){const w=+S.f.corr||15,list=[];for(const a of AD){if(!/^SA[A-Z]{2}$/.test(a.i))continue;const r=xtrack(pts,{lat:a.y,lon:a.x});if(r.x<=w)list.push([r.along,a])}list.sort((p,q)=>p[0]-q[0]).forEach(x=>{if(ids.length<12)add(x[1])})}
+  return ids}
+function ago(ts){if(!ts)return 'nunca';const m=Math.round((Date.now()-ts)/60000);return m<1?'recién':m<60?`hace ${m} min`:`hace ${Math.floor(m/60)} h ${m%60} min`}
+async function fetchWx(silent){const ids=wxIds();if(!ids.length)return false;const st=$('#wxState');if(!silent)st.textContent='Consultando…';
+  try{const q=ids.join(',');const [mr,tr]=await Promise.all([fetch(`https://aviationweather.gov/api/data/metar?ids=${q}&format=raw&hours=3`,{cache:'no-store'}),fetch(`https://aviationweather.gov/api/data/taf?ids=${q}&format=raw`,{cache:'no-store'})]);
+    if(!mr.ok)throw new Error('http '+mr.status);const mt=await mr.text(),tt=tr.ok?await tr.text():'';
+    const metar={},taf={};
+    for(const line of mt.split(/\r?\n/)){const l=line.trim();if(!l)continue;const t=l.split(/\s+/);let i=0;if(/^(METAR|SPECI)$/.test(t[0]))i=1;const st_=t[i];if(/^SA[A-Z]{2}$/.test(st_)&&!metar[st_])metar[st_]=l}
+    for(const blk of tt.split(/\r?\n(?=\S)/)){const l=blk.replace(/\s+/g,' ').trim();if(!l)continue;const m=l.match(/^(?:TAF\s+)?(?:AMD\s+|COR\s+)?(SA[A-Z]{2})\b/);if(m&&!taf[m[1]])taf[m[1]]=l}
+    WXS={ts:Date.now(),metar,taf,err:''};LS.set('pv-wx',WXS);applyWx();renderWx();return true}
+  catch(e){WXS.err=navigator.onLine?'No se pudo consultar el servicio de clima.':'Sin señal.';renderWx();return false}}
+function applyWx(){for(const [k,raw] of Object.entries(WXS.metar||{})){const o=decodeMetar(raw);if(o.ws!=null)S.wx[k]={d:o.wd??'',s:o.ws}}renderPanel();saveDraft()}
+function renderWx(){const el=$('#wxLive');if(!el)return;const ids=Object.keys(WXS.metar||{});
+  $('#wxState').textContent=(WXS.err?WXS.err+' ':'')+(WXS.ts?'Datos '+ago(WXS.ts)+'.':'');
+  if(!ids.length){el.innerHTML='<p class="hint">Tocá «Actualizar clima» con señal. Se guarda en el equipo para consultarlo después sin señal.</p>';return}
+  const order=[...new Set([...wxIds(),...ids])].filter(i=>WXS.metar[i]||WXS.taf[i]);
+  el.innerHTML=order.map(i=>{const raw=WXS.metar[i],o=raw?decodeMetar(raw):null,a=adOf(i),taf=WXS.taf[i];
+    const get=k=>o?(o.items.find(x=>x[0]===k)||[])[1]:'';
+    return `<div class="card"><h3>${esc(i)} · ${esc(a?a.n:'')} ${o?`<span class="${o.vmc?'ok':'warn'}">${o.vmc?'VMC':'Atención'}</span>`:''}</h3>
+    ${o?`<div>${esc(get('Viento')||'')}${get('Visibilidad')?' · vis. '+esc(get('Visibilidad')):''}${get('Visibilidad y nubes')?' · CAVOK':''}</div>
+    <div class="k">${o.items.filter(x=>/^(Nubes|Temperatura|QNH|Fenómeno)$/.test(x[0])).map(x=>esc(x[1])).join(' · ')}</div>
+    <div class="k" style="font-family:ui-monospace,monospace;font-size:12px;margin-top:4px">${esc(raw)}</div>`:'<div class="k">Sin METAR reciente.</div>'}
+    ${taf?`<details style="margin-top:4px"><summary>Pronóstico (TAF)</summary><div style="font-family:ui-monospace,monospace;font-size:12px">${esc(taf)}</div></details>`:''}</div>`}).join('')}
+$('#bWx').onclick=()=>fetchWx(false);
+setInterval(()=>{if(navigator.onLine&&!document.hidden&&Date.now()-WXS.ts>10*60000)fetchWx(true)},60000);
+addEventListener('online',()=>{if(Date.now()-WXS.ts>10*60000)fetchWx(true)});
+
+// ---------- preparar vuelo (dejar todo en el equipo antes de salir) ----------
+$('#bPrep').onclick=async()=>{toast('Preparando…');const r=[];
+  const ok=await fetchWx(true);r.push(ok?'clima actualizado':'clima sin actualizar ('+(WXS.ts?'último '+ago(WXS.ts):'sin datos')+')');
+  await savePlan();r.push('plan guardado');
+  try{await prepPdf();r.push('PDF listo')}catch(_){r.push('PDF sin armar')}
+  try{if('serviceWorker' in navigator&&navigator.serviceWorker.controller)r.push('app disponible sin señal')}catch(_){}
+  LS.set('pv-ready',Date.now());toast('Listo: '+r.join(' · '))};
+
+// ---------- modo vuelo con GPS ----------
+const nav={on:false,watch:null,marker:null,trail:[],line:null,leg:1,follow:true,lock:null,last:null};
+const planeIcon=d=>L.divIcon({className:'plane',iconSize:[34,34],html:`<svg viewBox="-17 -17 34 34" width="34" height="34" style="transform:rotate(${Math.round(d)}deg)"><path d="M0-15 L3-4 L14 2 L14 5 L3 2 L2 10 L6 13 L6 15 L0 13.5 L-6 15 L-6 13 L-2 10 L-3 2 L-14 5 L-14 2 L-3-4Z" fill="#111" stroke="#fff" stroke-width="1.6"/></svg>`});
+async function keepAwake(){try{if('wakeLock' in navigator&&nav.on&&!document.hidden)nav.lock=await navigator.wakeLock.request('screen')}catch(_){}}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)keepAwake()});
+function navToggle(){nav.on=!nav.on;$('#bNav').setAttribute('aria-pressed',nav.on);$('#navbox').hidden=!nav.on;
+  if(nav.on){if(!navigator.geolocation){$('#nMsg').textContent='Este equipo no tiene ubicación.';return}
+    $('#nMsg').textContent='Buscando señal GPS…';nav.leg=1;addMode=false;$('#bAdd').setAttribute('aria-pressed',false);
+    nav.watch=navigator.geolocation.watchPosition(onFix,onFixErr,{enableHighAccuracy:true,maximumAge:1000,timeout:30000});keepAwake()}
+  else{if(nav.watch!=null)navigator.geolocation.clearWatch(nav.watch);nav.watch=null;try{nav.lock&&nav.lock.release()}catch(_){}nav.lock=null}}
+function onFixErr(e){$('#nMsg').textContent=e.code===1?'Sin permiso de ubicación. En iPad: Ajustes › Privacidad › Localización › Sitios web de Safari, «Al usar la app». En Android: permiso de ubicación para Chrome.':'Sin señal GPS todavía…'}
+function onFix(p){const c=p.coords,pos={lat:c.latitude,lon:c.longitude},now=p.timestamp||Date.now();
+  let gs=c.speed!=null&&!isNaN(c.speed)?c.speed*1.94384:null,trk=c.heading!=null&&!isNaN(c.heading)?c.heading:null;
+  if(nav.last){const d=distNM(nav.last.pos,pos),dt=(now-nav.last.t)/3600000;if(gs==null&&dt>0.0005){gs=d/dt;if(gs>400)gs=null}if((trk==null||gs<5)&&d>0.01)trk=brg(nav.last.pos,pos)}
+  if(!nav.last||distNM(nav.last.pos,pos)>0.005)nav.last={pos,t:now};
+  const decl=declAt(pos.lat,pos.lon);
+  $('#nMsg').textContent=c.accuracy>500?`Precisión baja (${Math.round(c.accuracy)} m): este equipo no tiene GPS propio o no tiene vista al cielo.`:'';
+  $('#nGs').textContent=gs!=null?Math.round(gs):'–';
+  $('#nTrk').textContent=trk!=null&&gs>3?pad(Math.round(n360(trk-decl))%360,3)+'°':'–';
+  $('#nAlt').textContent=c.altitude!=null?Math.round(c.altitude*3.28084).toLocaleString('es-AR'):'–';
+  if(!nav.marker){nav.marker=L.marker([pos.lat,pos.lon],{icon:planeIcon(trk||0),interactive:false,zIndexOffset:1000}).addTo(map);nav.line=L.polyline([],{color:'#111',weight:2,opacity:.6,interactive:false}).addTo(map)}
+  else{nav.marker.setLatLng([pos.lat,pos.lon]);nav.marker.setIcon(planeIcon(trk||0))}
+  nav.trail.push([pos.lat,pos.lon]);if(nav.trail.length>3000)nav.trail.shift();nav.line.setLatLngs(nav.trail);
+  if(nav.follow)map.panTo([pos.lat,pos.lon],{animate:false});
+  const pts=routePts();if(!pts||pts.length<2){$('#nWp').textContent='Sin ruta';return}
+  if(nav.leg>=pts.length)nav.leg=pts.length-1;
+  while(nav.leg<pts.length-1){const a=pts[nav.leg-1],b=pts[nav.leg],r=xtrack([a,b],pos);if(distNM(pos,b)<0.5||r.along>=distNM(a,b)-0.2)nav.leg++;else break}
+  const wp=pts[nav.leg],d=distNM(pos,wp),bt=brg(pos,wp);
+  $('#nWp').textContent=wp.name;$('#nWpL').textContent=nav.leg===pts.length-1?'Destino':'Próximo punto';
+  $('#nDist').textContent=d<10?d.toFixed(1):Math.round(d);$('#nBrg').textContent=pad(Math.round(n360(bt-decl))%360,3)+'°';
+  $('#nEte').textContent=gs>20?hhmm(d/gs):'–'}
+$('#bNav').onclick=navToggle;
+$('#bFollow').onclick=()=>{nav.follow=!nav.follow;$('#bFollow').setAttribute('aria-pressed',nav.follow)};
+$('#bSkip').onclick=()=>{const pts=routePts();if(pts&&nav.leg<pts.length-1){nav.leg++;toast('Próximo punto: '+pts[nav.leg].name)}};
+
+// ---------- arranque ----------
+const lsAc=LS.get('pv-ac');if(Array.isArray(lsAc)&&lsAc.length)aircraft=lsAc;
+plans=LS.get('pv-plans')||[];
+const dr=LS.get('pv-draft');S=dr&&dr.f?dr:blankPlan();S.wx=S.wx||{};if(!aircraft.find(a=>a.reg===S.f.ac))S.f.ac=aircraft[0]?.reg||'';
+{const p=LS.get('pv-prof');if(p)PROF=Object.assign(PROF,p)}
+if(!S.f.pic&&PROF.pic)S.f.pic=PROF.pic;syncForm();renderProf();loadLocalDocs();
+map=L.map('map',{preferCanvas:true,zoomControl:true,attributionControl:true,minZoom:4,maxZoom:13}).setView([-34.6,-59.0],8);
+map.attributionControl.setPrefix('').addAttribution('Datos: OurAirports, Natural Earth, NOAA WMM');
+map.on('click',e=>{if(!addMode||dragging)return;snap();insertWp({lat:e.latlng.lat,lon:e.latlng.lng});renderAll(true)});
+map.on('zoomend moveend',()=>{if(GEO){drawLabels();if(!dragging)drawRoute()}});
+map.on('dragstart',()=>{if(nav.on&&nav.follow){nav.follow=false;$('#bFollow').setAttribute('aria-pressed',false)}});
+new MutationObserver(()=>{if(GEO){drawBase();drawRoute()}}).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{if(GEO){drawBase();drawRoute()}});
+renderPanel();
+Promise.all([fetch('data/aerodromos.json').then(r=>r.json()),fetch('data/geo.json').then(r=>r.json())]).then(([a,g])=>{
+  AD=a;GEO=g;for(const x of AD)ADX[x.i]=x;
+  $('#dlAd').innerHTML=AD.filter(x=>/^SA[A-Z]{2}$/.test(x.i)).map(x=>`<option value="${esc(x.i)}">${esc(x.n)}${x.c?' — '+esc(x.c):''}</option>`).join('');
+  $('#loading').remove();drawBase();drawLabels();renderAll(true);fitRoute();renderWx();if(navigator.onLine&&Date.now()-WXS.ts>10*60000)fetchWx(true)})
+ .catch(()=>{$('#loading').textContent='No se pudieron cargar los datos de la carta.'});
+connect();
+if('serviceWorker' in navigator&&location.protocol!=='file:'){navigator.serviceWorker.register('sw.js').then(reg=>{
+  reg.addEventListener('updatefound',()=>{const w=reg.installing;w&&w.addEventListener('statechange',()=>{if(w.state==='installed'&&navigator.serviceWorker.controller)toast('Hay una versión nueva: cerrá y abrí la app para usarla')})})}).catch(()=>{})}
+}
+</script>
+</body>
+</html>
