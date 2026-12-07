@@ -121,7 +121,8 @@ pre.fpl{background:var(--chip);border-radius:8px;padding:10px;font:14px/1.5 ui-m
 .modal{position:fixed;inset:0;background:#0008;z-index:1000;display:none;align-items:center;justify-content:center;padding:16px}
 .modal.on{display:flex}
 .modal .box{background:var(--panel);border-radius:12px;max-width:640px;width:100%;max-height:90vh;overflow:auto;padding:16px}
-.docbox{display:flex;gap:10px;align-items:center;margin:6px 0 8px;min-height:20px}
+.docpair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.docbox{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:6px 0 8px;min-height:20px}
 .docbox img{max-width:140px;max-height:100px;border:1px solid var(--line);border-radius:6px;background:#fff}
 .filebtn{display:inline-flex;align-items:center;min-height:40px;padding:7px 12px;border:1px dashed var(--line);border-radius:8px;cursor:pointer;color:var(--ink);font-weight:600}
 .filebtn input{position:absolute;opacity:0;width:1px;height:1px}
@@ -280,11 +281,12 @@ pre.fpl{background:var(--chip);border-radius:8px;padding:10px;font:14px/1.5 ui-m
     <p class="hint">En la casilla C/ va tu nombre seguido de la licencia. El teléfono va en Observaciones (N/) del equipo de emergencia.</p>
     <p class="hint">Estos datos, tus documentos y tu firma quedan guardados solo en este dispositivo. Para pasarlos a otro equipo usá «Planes y respaldo».</p>
     <h2>Certificado Médico Aeronáutico</h2>
-    <div class="docbox" id="dbCma"></div>
-    <label class="filebtn">Subir o sacar foto del CMA<input type="file" accept="image/*,application/pdf" id="upCma"></label>
+    <p class="hint">Cargá el frente y, si tiene, el dorso. Van juntos en la hoja 2 del PDF.</p>
+    <div class="docpair"><div><b>Frente</b><div class="docbox" id="dbCma"></div><label class="filebtn">Subir o sacar foto<input type="file" accept="image/*,application/pdf" id="upCma"></label></div>
+    <div><b>Dorso</b><div class="docbox" id="dbCma2"></div><label class="filebtn">Subir o sacar foto<input type="file" accept="image/*,application/pdf" id="upCma2"></label></div></div>
     <h2>Licencia</h2>
-    <div class="docbox" id="dbLic"></div>
-    <label class="filebtn">Subir o sacar foto de la licencia<input type="file" accept="image/*,application/pdf" id="upLic"></label>
+    <div class="docpair"><div><b>Frente</b><div class="docbox" id="dbLic"></div><label class="filebtn">Subir o sacar foto<input type="file" accept="image/*,application/pdf" id="upLic"></label></div>
+    <div><b>Dorso</b><div class="docbox" id="dbLic2"></div><label class="filebtn">Subir o sacar foto<input type="file" accept="image/*,application/pdf" id="upLic2"></label></div></div>
     <h2>Firma</h2>
     <p class="hint">Firmá con el dedo o el mouse dentro del recuadro y tocá «Guardar firma». Va en el espacio «Firma del comandante de la aeronave» del formulario.</p>
     <canvas id="sigPad" width="900" height="270"></canvas>
@@ -293,7 +295,7 @@ pre.fpl{background:var(--chip);border-radius:8px;padding:10px;font:14px/1.5 ui-m
 
   <section class="tab" id="t-fpl">
     <h2>Formulario para presentar</h2>
-    <p class="hint">Formulario de plan de vuelo EANA completado con tu plan. El PDF lleva en la hoja siguiente tu CMA y tu licencia.</p>
+    <p class="hint">Formulario de plan de vuelo EANA completado con tu plan. El PDF lleva en la hoja siguiente tu CMA y tu licencia (frente y dorso).</p>
     <div class="row"><button class="pri" id="bShare">Enviar por mail</button><button id="bPdf">Guardar PDF</button><button id="bFiled">Marcar como presentado</button></div>
     <p class="hint" id="pdfState" style="margin:6px 0 0"></p>
     <div id="pdfMissing" class="alerts"></div>
@@ -756,17 +758,18 @@ async function connect(){try{if(navigator.storage&&navigator.storage.persist)awa
   const upd=()=>status(navigator.onLine?'En este dispositivo · con señal':'En este dispositivo · sin señal');upd();addEventListener('online',upd);addEventListener('offline',upd)}
 
 // ---------- piloto, documentos y firma ----------
-let PROF={pic:'',filed:'',sig:'',lic:'',tel:''}, DOCS={cma:null,lic:null}; // doc: {type:'jpg'|'pdf', b64, w, h, name}
+let PROF={pic:'',filed:'',sig:'',lic:'',tel:''}, DOCS={cma:null,cma2:null,lic:null,lic2:null};
+const DOC_KEYS=['cma','cma2','lic','lic2']; // doc: {type:'jpg'|'pdf', b64, w, h, name}
 const b64ToBytes=b=>{const s=atob(b),u=new Uint8Array(s.length);for(let i=0;i<s.length;i++)u[i]=s.charCodeAt(i);return u};
 const bytesToB64=u=>{let s='';for(let i=0;i<u.length;i+=0x8000)s+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000));return btoa(s)};
 const docStore={
   async saveProf(){LS.set('pv-prof',PROF)},
   async saveDoc(key){try{await IDB.set('doc-'+key,DOCS[key]||null)}catch(_){toast('No se pudo guardar el documento en este dispositivo')}}};
 async function loadLocalDocs(){const p=LS.get('pv-prof');if(p)PROF=Object.assign(PROF,p);
-  for(const k of ['cma','lic']){try{const d=await IDB.get('doc-'+k);if(d&&d.b64)DOCS[k]=d}catch(_){}}
+  for(const k of DOC_KEYS){try{const d=await IDB.get('doc-'+k);if(d&&d.b64)DOCS[k]=d}catch(_){}}
   renderProf();schedPrev()}
 function renderProf(){$('#prPic').value=PROF.pic||'';$('#prFiled').value=PROF.filed||'';$('#prLic').value=PROF.lic||'';$('#prTel').value=PROF.tel||'';
-  for(const [k,id] of [['cma','#dbCma'],['lic','#dbLic']]){const d=DOCS[k],el=$(id);
+  for(const [k,id] of [['cma','#dbCma'],['cma2','#dbCma2'],['lic','#dbLic'],['lic2','#dbLic2']]){const d=DOCS[k],el=$(id);
     if(!d){el.innerHTML='<span class="k">Todavía no lo cargaste.</span>';continue}
     el.innerHTML=(d.type==='pdf'?`<span class="badge ap" style="width:auto;padding:0 8px;border-radius:6px">PDF</span> <span>${esc(d.name||'documento.pdf')}</span>`:`<img alt="Vista previa" src="data:image/jpeg;base64,${d.b64}">`)+`<button class="sm" data-rmdoc="${k}">Quitar</button>`}
   $('#sigState').textContent=PROF.sig?'Firma guardada.':'Sin firma guardada.'}
@@ -777,7 +780,7 @@ async function onUpload(key,input){const f=input.files&&input.files[0];input.val
   try{let d;if(f.type==='application/pdf'||/\.pdf$/i.test(f.name)){if(f.size>4e6){toast('El PDF es muy grande (máximo 4 MB)');return}d={type:'pdf',b64:bytesToB64(new Uint8Array(await f.arrayBuffer())),name:f.name}}
     else d=await imgToJpeg(f);DOCS[key]=d;renderProf();toast('Documento cargado');await docStore.saveDoc(key);schedPrev()}
   catch(_){toast('No se pudo leer el archivo. Probá con una foto JPG o PNG.')}}
-$('#upCma').addEventListener('change',e=>onUpload('cma',e.target));$('#upLic').addEventListener('change',e=>onUpload('lic',e.target));
+for(const [id,k] of [['#upCma','cma'],['#upCma2','cma2'],['#upLic','lic'],['#upLic2','lic2']])$(id).addEventListener('change',e=>onUpload(k,e.target));
 // firma
 let sigReady=false,sigDirty=false;
 function sigInit(){if(sigReady)return;sigReady=true;const c=$('#sigPad'),g=c.getContext('2d');g.lineCap='round';g.lineJoin='round';g.lineWidth=4;g.strokeStyle='#0b1f4d';
@@ -875,16 +878,19 @@ async function buildPdf(){const L=await loadPdfLib(),doc=await L.PDFDocument.cre
     else if(k==='l')page.drawLine({start:{x:o.a[0],y:PH-o.a[1]},end:{x:o.b[0],y:PH-o.b[1]},thickness:1.2,color:ink});
     else if(k==='sig'&&sig){const r=Math.min(o.w/sig.width,o.h/sig.height),w=sig.width*r,h=sig.height*r;page.drawImage(sig,{x:o.x+(o.w-w)/2,y:PH-o.y-o.h+(o.h-h)/2,width:w,height:h})}});
   // documentos
-  const imgs=[],pdfs=[];for(const [k,lab] of [['cma','Certificado Médico Aeronáutico'],['lic','Licencia']]){const d=DOCS[k];if(!d)continue;if(d.type==='pdf')pdfs.push(d);else imgs.push([d,lab])}
-  if(imgs.length){const pg=doc.addPage([PW,PH]),M=30,gap=16,slotH=(PH-2*M-gap*(imgs.length-1))/imgs.length;
-    for(let i=0;i<imgs.length;i++){const [d,lab]=imgs[i],im=await doc.embedJpg(b64ToBytes(d.b64));const top=PH-M-i*(slotH+gap),r=Math.min((PW-2*M)/im.width,slotH/im.height),w=im.width*r,h=im.height*r;
-      pg.drawImage(im,{x:(PW-w)/2,y:top-h-(slotH-h)/2,width:w,height:h})}}
+  // hoja 2: una fila por documento (CMA, licencia), con frente y dorso lado a lado
+  const rows=[],pdfs=[];for(const ks of [['cma','cma2'],['lic','lic2']]){const row=[];for(const k of ks){const d=DOCS[k];if(!d)continue;if(d.type==='pdf')pdfs.push(d);else row.push(d)}if(row.length)rows.push(row)}
+  if(rows.length){const pg=doc.addPage([PW,PH]),M=30,gap=16,slotH=(PH-2*M-gap*(rows.length-1))/rows.length;
+    for(let i=0;i<rows.length;i++){const ims=[];for(const d of rows[i])ims.push(await doc.embedJpg(b64ToBytes(d.b64)));const top=PH-M-i*(slotH+gap);
+      // escala común para que entren todas las imágenes de la fila en el ancho y en el alto del espacio
+      const sumW=ims.reduce((a,im)=>a+im.width/im.height,0),r=Math.min((PW-2*M-gap*(ims.length-1))/sumW,slotH);let x=(PW-(sumW*r+gap*(ims.length-1)))/2;
+      for(const im of ims){const h=r,w=im.width/im.height*r;pg.drawImage(im,{x,y:top-h-(slotH-h)/2,width:w,height:h});x+=w+gap}}}
   for(const d of pdfs){try{const src=await L.PDFDocument.load(b64ToBytes(d.b64),{ignoreEncryption:true});const cp=await doc.copyPages(src,src.getPageIndices());cp.forEach(p=>doc.addPage(p))}catch(_){toast('No se pudo incluir uno de los PDF cargados')}}
   return await doc.save()}
 function pdfName(){const ac=acCur(),u=etdUTC();return `${(ac?ac.reg:'').replace(/[^A-Z0-9]/gi,'').toUpperCase()}-${(S.f.dep||'').toUpperCase()}${pad(u.getUTCHours())}${pad(u.getUTCMinutes())}-${(S.f.local?S.f.dep:S.f.dest||'').toUpperCase()}_${pad(u.getUTCDate())}${pad(u.getUTCMonth()+1)}${String(u.getUTCFullYear()).slice(2)}.pdf`}
 // El PDF se arma por adelantado: iPad y Android solo permiten abrir «Compartir» justo después del toque.
 let pdfCache={key:'',file:null,busy:null};
-const pdfKey=()=>JSON.stringify([S.f,S.wps,PROF,acCur(),!!DOCS.cma,!!DOCS.lic,DOCS.cma&&DOCS.cma.b64.length,DOCS.lic&&DOCS.lic.b64.length]);
+const pdfKey=()=>JSON.stringify([S.f,S.wps,PROF,acCur(),DOC_KEYS.map(k=>DOCS[k]?DOCS[k].b64.length:0)]);
 function prepPdf(){const k=pdfKey();if(pdfCache.key===k&&pdfCache.file)return Promise.resolve(pdfCache.file);if(pdfCache.busy&&pdfCache.busyKey===k)return pdfCache.busy;
   pdfCache.busyKey=k;pdfCache.busy=buildPdf().then(bytes=>{const f=new File([bytes],pdfName(),{type:'application/pdf'});if(pdfKey()===k){pdfCache.key=k;pdfCache.file=f}pdfCache.busy=null;return f}).catch(e=>{pdfCache.busy=null;throw e});return pdfCache.busy}
 let prepT=0;function schedPdf(){clearTimeout(prepT);prepT=setTimeout(()=>{if(acCur()&&routePts())prepPdf().catch(()=>{})},900)}
@@ -899,7 +905,7 @@ $('#bShare').onclick=async()=>{const st=$('#pdfState'),k=pdfKey(),ready=pdfCache
   else{saveBlob(f);st.textContent='Este equipo no deja compartir el archivo: se guardó el PDF para adjuntarlo a mano'+(mail?' a '+mail:'')+'.'}};
 
 // ---------- respaldo (pasar datos entre equipos) ----------
-async function exportAll(){const docs={};for(const k of ['cma','lic'])docs[k]=DOCS[k]||null;
+async function exportAll(){const docs={};for(const k of DOC_KEYS)docs[k]=DOCS[k]||null;
   const data={app:'plan-de-vuelo',v:1,fecha:new Date().toISOString(),aircraft:aircraft.filter(a=>!a.ejemplo),plans,prof:PROF,docs,draft:S};
   const f=new File([JSON.stringify(data)],`respaldo-plan-de-vuelo-${todayLocal()}.json`,{type:'application/json'});
   if(navigator.canShare&&navigator.canShare({files:[f]})){try{await navigator.share({files:[f],title:'Respaldo plan de vuelo'});return}catch(e){if(e&&e.name==='AbortError')return}}saveBlob(f)}
@@ -907,7 +913,7 @@ async function importAll(file){try{const d=JSON.parse(await file.text());if(d.ap
   if(Array.isArray(d.aircraft)&&d.aircraft.length){aircraft=d.aircraft;store.saveAc()}
   if(Array.isArray(d.plans)){const ids=new Set(plans.map(p=>p.id));for(const p of d.plans)if(!ids.has(p.id))plans.push(p);LS.set('pv-plans',plans)}
   if(d.prof){PROF=Object.assign(PROF,d.prof);docStore.saveProf()}
-  for(const k of ['cma','lic'])if(d.docs&&d.docs[k]){DOCS[k]=d.docs[k];await docStore.saveDoc(k)}
+  for(const k of DOC_KEYS)if(d.docs&&d.docs[k]){DOCS[k]=d.docs[k];await docStore.saveDoc(k)}
   if(!aircraft.find(a=>a.reg===S.f.ac))S.f.ac=aircraft[0]?.reg||'';syncForm();renderProf();renderAll(true);renderPlans();toast('Respaldo importado')}
   catch(_){toast('El archivo no es un respaldo de esta app')}}
 
