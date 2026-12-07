@@ -98,6 +98,13 @@ pre.fpl{background:var(--chip);border-radius:8px;padding:10px;font:14px/1.5 ui-m
 .mid{border:2px solid var(--mag);background:var(--bg);border-radius:50%;opacity:.85}
 .mid:hover{opacity:1;background:var(--mag)}
 .lbl{width:max-content;font:600 12px "Barlow Condensed";color:var(--blue);white-space:nowrap;text-shadow:0 0 3px var(--bg),0 0 3px var(--bg),0 0 3px var(--bg)}
+.part{width:max-content;font:italic 600 10.5px 'Barlow Condensed',Barlow;letter-spacing:.07em;text-transform:uppercase;color:var(--mut);opacity:.75;white-space:nowrap;text-shadow:0 0 3px var(--bg),0 0 3px var(--bg);pointer-events:none}
+.loc{display:flex;align-items:center;gap:3px;width:max-content;transform:translate(-3px,-50%);font:500 11px Barlow;color:var(--ink);white-space:nowrap;text-shadow:0 0 3px var(--bg),0 0 3px var(--bg),0 0 2px var(--bg);cursor:pointer}
+.loc i{display:block;width:5px;height:5px;border-radius:50%;background:var(--mut)}
+.vfr{display:flex;align-items:center;gap:3px;width:max-content;transform:translate(-6px,-50%);font:700 11px 'Barlow Condensed',Barlow;color:#7a1fa2;white-space:nowrap;text-shadow:0 0 3px var(--bg),0 0 3px var(--bg);cursor:pointer}
+.vfr b{display:block;width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;border-bottom:10px solid #7a1fa2}
+.capas{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:4px 8px;font:500 13px Barlow;box-shadow:0 1px 4px rgba(0,0,0,.15)}
+.capas summary{cursor:pointer;font-weight:600}.capas label{display:flex;gap:6px;align-items:center;margin:4px 0;white-space:nowrap}
 .city{width:max-content;font:500 12px Barlow;color:var(--mut);white-space:nowrap;text-shadow:0 0 3px var(--bg),0 0 3px var(--bg)}
 
 .leg{width:max-content;font:700 12px "Barlow Condensed";color:#fff;background:var(--mag);padding:1px 6px;border-radius:4px;white-space:nowrap;box-shadow:0 1px 2px #0005}
@@ -475,16 +482,18 @@ function fpl(c){
 let map,lyrRoute,lyrAd,lyrLbl,lyrCity,lyrFiled,addMode=true,dragging=false;
 const css=v=>getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 function isDark(){const t=document.documentElement.dataset.theme;return t?t==='dark':matchMedia('(prefers-color-scheme: dark)').matches}
-function pal(){const d=isDark();return d?{land:'#1a2530',neigh:'#151d25',prov:'#3a4b5a',water:'#0d1b26',river:'#2f6f9a',ad:'#78aef5',ad2:'#6c7a86',mag:'#ff5fb0',filed:'#8a97a3'}:{land:'#eef1e4',neigh:'#e3e6dc',prov:'#a9b1a0',water:'#cfe3ee',river:'#6fa5c8',ad:'#1f5fa8',ad2:'#8792a0',mag:'#b0156d',filed:'#7b8794'}}
-let geoLayers=[];
+function pal(){const d=isDark();return d?{land:'#1a2530',neigh:'#151d25',prov:'#3a4b5a',part:'#4a5d6e',water:'#0d1b26',river:'#2f6f9a',ad:'#78aef5',ad2:'#6c7a86',mag:'#ff5fb0',filed:'#8a97a3'}:{land:'#eef1e4',neigh:'#e3e6dc',prov:'#a9b1a0',part:'#8f9a86',water:'#cfe3ee',river:'#6fa5c8',ad:'#1f5fa8',ad2:'#8792a0',mag:'#b0156d',filed:'#7b8794'}}
+let geoLayers=[],baseRnd=null;
 function drawBase(){
-  geoLayers.forEach(l=>map.removeLayer(l));geoLayers=[];const P=pal(),rnd=L.canvas({padding:.5});
+  geoLayers.forEach(l=>map.removeLayer(l));geoLayers=[];const P=pal();
+  if(!baseRnd){map.createPane('base').style.zIndex=350;baseRnd=L.canvas({pane:'base',padding:.5})}const rnd=baseRnd;
   const fc=(arr)=>({type:'FeatureCollection',features:arr.map(o=>({type:'Feature',properties:{n:o.n},geometry:o.g}))});
   geoLayers.push(L.geoJSON(fc(GEO.land),{renderer:rnd,interactive:false,style:f=>({stroke:true,color:P.prov,weight:.8,fillColor:f.properties.n==='ARG'?P.land:P.neigh,fillOpacity:1})}));
   geoLayers.push(L.geoJSON(fc(GEO.prov),{renderer:rnd,interactive:false,style:{color:P.prov,weight:.8,dashArray:'4 3',fill:false}}));
   geoLayers.push(L.geoJSON(fc(GEO.lakes),{renderer:rnd,interactive:false,style:{stroke:false,fillColor:P.water,fillOpacity:1}}));
   geoLayers.push(L.geoJSON(fc(GEO.rivers),{renderer:rnd,interactive:false,style:{color:P.river,weight:1.1}}));
-  geoLayers.forEach(l=>l.addTo(map).bringToBack());
+  if(PART&&CAPAS.part){lyrPart=L.polyline(PART.ll,{renderer:rnd,interactive:false,color:P.part,weight:.9,dashArray:'3 3',opacity:map.getZoom()>=7?1:0});geoLayers.push(lyrPart)}else lyrPart=null;
+  geoLayers.forEach(l=>l.addTo(map)); // en orden: tierra, provincias, lagos, ríos, partidos
   document.getElementById('map').style.background=P.water;
   drawAds()}
 function drawAds(){
@@ -505,9 +514,37 @@ function openAd(a,m){
 function drawLabels(){
   if(lyrLbl)map.removeLayer(lyrLbl);if(lyrCity)map.removeLayer(lyrCity);
   lyrLbl=L.layerGroup();lyrCity=L.layerGroup();const z=map.getZoom(),b=map.getBounds().pad(.1);
-  if(z>=8)for(const a of AD){if((/^SA[A-Z]{2}$/.test(a.i)||(z>=10&&/[A-Z]/.test(a.i)))&&b.contains([a.y,a.x]))lyrLbl.addLayer(L.marker([a.y,a.x],{interactive:false,icon:L.divIcon({className:'',html:`<div class="lbl" style="transform:translate(9px,-7px)">${esc(a.i)}</div>`,iconSize:[0,0]})}))}
-  for(const c of GEO.cities){const lim=z>=9?40000:z>=7?150000:z>=6?400000:2e6;if(c[3]>=lim&&b.contains([c[1],c[2]]))lyrCity.addLayer(L.marker([c[1],c[2]],{interactive:false,icon:L.divIcon({className:'',html:`<div class="city" style="transform:translate(-50%,6px)">${esc(c[0])}</div>`,iconSize:[0,0]})}))}
+  const occ=[],free=(ll,w,h,dx,dy)=>{const p=map.latLngToContainerPoint(ll),r=[p.x+dx,p.y+dy,p.x+dx+w,p.y+dy+h];for(const o of occ)if(r[0]<o[2]&&r[2]>o[0]&&r[1]<o[3]&&r[3]>o[1])return false;occ.push(r);return true},tw=(t,px)=>t.length*px+8;
+  if(z>=8)for(const a of AD){if((/^SA[A-Z]{2}$/.test(a.i)||(z>=10&&/[A-Z]/.test(a.i)))&&b.contains([a.y,a.x])&&(free([a.y,a.x],tw(a.i,7),14,-8,-8)||true))lyrLbl.addLayer(L.marker([a.y,a.x],{interactive:false,icon:L.divIcon({className:'',html:`<div class="lbl" style="transform:translate(9px,-7px)">${esc(a.i)}</div>`,iconSize:[0,0]})}))}
+  if(lyrPart)lyrPart.setStyle({opacity:z>=7?1:0});
+  const conLoc=PART&&CAPAS.loc&&z>=9;
+  if(!conLoc)for(const c of GEO.cities){const lim=z>=9?40000:z>=7?150000:z>=6?400000:2e6;if(c[3]>=lim&&b.contains([c[1],c[2]]))lyrCity.addLayer(L.marker([c[1],c[2]],{interactive:false,icon:L.divIcon({className:'',html:`<div class="city" style="transform:translate(-50%,6px)">${esc(c[0])}</div>`,iconSize:[0,0]})}))}
+  if(VFR&&CAPAS.vfr&&z>=8)for(const v of VFR.pts){if(!b.contains([v.lat,v.lon]))continue;free([v.lat,v.lon],tw(v.n,6.5)+12,14,-6,-7);
+    const m=L.marker([v.lat,v.lon],{icon:L.divIcon({className:'',html:`<div class="vfr"><b></b>${esc(v.n)}</div>`,iconSize:[0,0]}),bubblingMouseEvents:false,keyboard:false});
+    m.on('click',()=>openVfr(v));lyrCity.addLayer(m)}
+  if(conLoc){let n=0;const mx=z>=11?3:z>=10?2:1;for(const rk of [1,2,3])if(rk<=mx)for(const l of PART.loc){if(l[3]!==rk||!b.contains([l[1],l[2]])||n>400)continue;
+    if(!free([l[1],l[2]],tw(l[0],6.2)+6,14,-3,-7))continue;n++;
+    const m=L.marker([l[1],l[2]],{icon:L.divIcon({className:'',html:`<div class="loc"><i></i>${esc(l[0])}</div>`,iconSize:[0,0]}),bubblingMouseEvents:false,keyboard:false});
+    m.on('click',()=>openLoc(l));lyrCity.addLayer(m)}}
+  if(PART&&CAPAS.part&&z>=8){const amin=z>=10?0:z>=9?.015:.15;let n=0;
+    for(const p of PART.lbl){const w=tw(p[0],7);if(p[3]<amin||!b.contains([p[1],p[2]])||n>150||!free([p[1],p[2]],w,13,-w/2,-6))continue;n++;lyrCity.addLayer(L.marker([p[1],p[2]],{interactive:false,icon:L.divIcon({className:'',html:`<div class="part" style="transform:translate(-50%,-50%)">${esc(p[0])}</div>`,iconSize:[0,0]})}))}}
   lyrCity.addTo(map);lyrLbl.addTo(map)}
+function popAdd(ll,name,html){const box=document.createElement('div');box.innerHTML=html+`<div class="row" style="margin-top:8px"><button class="sm" data-a="wp">Agregar a la ruta</button></div>`;
+  box.addEventListener('click',e=>{if(e.target.dataset.a!=='wp')return;snap();insertWp(ll,name);map.closePopup();renderAll(true)});
+  L.popup({maxWidth:280}).setLatLng([ll.lat,ll.lon]).setContent(box).openOn(map)}
+function openLoc(l){popAdd({lat:l[1],lon:l[2]},null,`<h4>${esc(l[0])}</h4><div class="k">Localidad${l[4]?' · Partido / depto. '+esc(l[4]):''}</div><div class="k">${fmtLL(l[1],l[2])}</div>`)}
+function openVfr(v){const vig=!VFR.desde||new Date().toISOString().slice(0,10)>=VFR.desde;popAdd({lat:v.lat,lon:v.lon},v.c||null,`<h4>${esc(v.n)}</h4><div class="k">Punto significativo VFR ${esc(v.c)}${vig?'':' (designador vigente desde el '+VFR.desde.split('-').reverse().join('/')+')'}</div><div class="k">${fmtLL(v.lat,v.lon)} · posición aproximada (±0,3 NM)</div><div class="k" style="font-size:12px">Fuente: carta ENR 6.10 de la ANAC. Verificá en la carta vigente antes de volar.</div>`)}
+const fmtLL=(a,o)=>{const f=(v,p,n)=>{v=Math.abs(v);const d=Math.floor(v),m=(v-d)*60;return `${d}°${m.toFixed(1).padStart(4,'0')}' ${p}`};return f(a,a<0?'S':'N')+' '+f(o,o<0?'W':'E')};
+// capas opcionales del mapa
+let PART=null,VFR=null,lyrPart=null;
+let CAPAS={part:true,loc:true,vfr:true}; // se completa con lo guardado al cargar las capas
+function capasCtl(){const C=L.Control.extend({options:{position:'topright'},onAdd(){const d=L.DomUtil.create('div','capas');
+  d.innerHTML=`<details><summary>Capas</summary>${[['loc','Localidades'],['part','Partidos'],['vfr','Puntos VFR']].map(([k,t])=>`<label><input type="checkbox" data-capa="${k}" ${CAPAS[k]?'checked':''}> ${t}</label>`).join('')}</details>`;
+  L.DomEvent.disableClickPropagation(d);L.DomEvent.disableScrollPropagation(d);
+  d.addEventListener('change',e=>{const k=e.target.dataset.capa;if(!k)return;CAPAS[k]=e.target.checked;LS.set('pv-capas',CAPAS);drawBase();drawLabels();drawRoute()});return d}});new C().addTo(map)}
+function loadCapas(){Object.assign(CAPAS,LS.get('pv-capas')||{});fetch('data/partidos.json').then(r=>r.json()).then(d=>{d.ll=d.lin.map(a=>{const o=[];for(let i=0;i<a.length;i+=2)o.push([a[i],a[i+1]]);return o});delete d.lin;PART=d;
+    map.attributionControl.addAttribution('Partidos: IGN · Localidades: INDEC');if(GEO){drawBase();drawLabels();drawRoute()}}).catch(()=>{});
+  fetch('data/vfr.json').then(r=>r.ok?r.json():null).then(d=>{if(!d)return;VFR=d;if(GEO)drawLabels()}).catch(()=>{})}
 let poly;
 function drawRoute(){
   if(lyrRoute)map.removeLayer(lyrRoute);if(lyrFiled)map.removeLayer(lyrFiled);
@@ -1045,7 +1082,7 @@ plans=LS.get('pv-plans')||[];
 const dr=LS.get('pv-draft');S=dr&&dr.f?dr:blankPlan();S.wx=S.wx||{};if(!aircraft.find(a=>a.reg===S.f.ac))S.f.ac=aircraft[0]?.reg||'';
 {const p=LS.get('pv-prof');if(p)PROF=Object.assign(PROF,p)}
 if(!S.f.pic&&PROF.pic)S.f.pic=PROF.pic;syncForm();renderProf();loadLocalDocs();
-map=L.map('map',{preferCanvas:true,zoomControl:true,attributionControl:true,minZoom:4,maxZoom:13}).setView([-34.6,-59.0],8);
+map=L.map('map',{preferCanvas:true,zoomControl:true,attributionControl:true,minZoom:4,maxZoom:13}).setView([-34.6,-59.0],8);window.pvMap=map;
 map.attributionControl.setPrefix('').addAttribution('Datos: OurAirports, Natural Earth, NOAA WMM');
 map.on('click',e=>{if(!addMode||dragging)return;snap();insertWp({lat:e.latlng.lat,lon:e.latlng.lng});renderAll(true)});
 map.on('zoomend moveend',()=>{if(GEO){drawLabels();if(!dragging)drawRoute()}});
@@ -1056,7 +1093,7 @@ renderPanel();
 Promise.all([fetch('data/aerodromos.json').then(r=>r.json()),fetch('data/geo.json').then(r=>r.json())]).then(([a,g])=>{
   AD=a;GEO=g;for(const x of AD)ADX[x.i]=x;
   $('#dlAd').innerHTML=AD.filter(x=>/^SA[A-Z]{2}$/.test(x.i)).map(x=>`<option value="${esc(x.i)}">${esc(x.n)}${x.c?' — '+esc(x.c):''}</option>`).join('');
-  $('#loading').remove();drawBase();drawLabels();renderAll(true);fitRoute();renderWx();renderTok();renderNotam();if(navigator.onLine&&tok()&&Date.now()-WXS.ts>10*60000)fetchWx(true);if(navigator.onLine&&Date.now()-NTS.ts>30*60000)fetchNotam(true)})
+  $('#loading').remove();capasCtl();loadCapas();drawBase();drawLabels();renderAll(true);fitRoute();renderWx();renderTok();renderNotam();if(navigator.onLine&&tok()&&Date.now()-WXS.ts>10*60000)fetchWx(true);if(navigator.onLine&&Date.now()-NTS.ts>30*60000)fetchNotam(true)})
  .catch(()=>{$('#loading').textContent='No se pudieron cargar los datos de la carta.'});
 connect();
 if('serviceWorker' in navigator&&location.protocol!=='file:'){navigator.serviceWorker.register('sw.js').then(reg=>{
