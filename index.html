@@ -187,6 +187,7 @@ pre.fpl{background:var(--chip);border-radius:8px;padding:10px;font:14px/1.5 ui-m
     <datalist id="dlAd"></datalist>
     <p class="hint">Escribí el código OACI o el nombre. También podés tocar un aeródromo en el mapa y elegir «Origen», «Destino» o «Alternativa».</p>
     <h2>Crucero y viento</h2>
+    <div class="row" style="margin-bottom:8px"><button id="bWindAuto">Traer viento en altura del pronóstico</button><span class="hint" id="windState" style="margin:0"></span></div>
     <div class="grid2">
       <label>Altitud / nivel<input id="fLvl" placeholder="A015 o VFR"></label>
       <label>Velocidad verdadera (kt)<input type="number" id="fTas" min="40" max="400"></label>
@@ -242,6 +243,10 @@ pre.fpl{background:var(--chip);border-radius:8px;padding:10px;font:14px/1.5 ui-m
   <section class="tab" id="t-met">
     <h2>Clima en vivo</h2>
     <div class="row"><button class="pri" id="bWx">Actualizar clima</button><span class="hint" id="wxState" style="margin:0"></span></div>
+    <details class="card" id="wxCfg"><summary><b>Clave de AVWX para METAR y TAF</b> <span class="k" id="wxKeyState"></span></summary>
+      <p class="hint">El METAR y el TAF llegan desde AVWX, un servicio gratuito que pide una clave personal. Creá una cuenta en <a href="https://account.avwx.rest" target="_blank" rel="noopener">account.avwx.rest</a>, copiá tu token y pegalo acá. Queda guardado solo en este equipo.</p>
+      <div class="row"><input id="avwxTok" autocomplete="off" placeholder="Token de AVWX" style="flex:1"><button id="bTok">Guardar</button></div>
+    </details>
     <div id="wxLive"></div>
     <h2>Decodificar METAR / TAF a mano</h2>
     <label>Pegá uno o varios METAR (uno por línea)<textarea id="fMetar" rows="4" placeholder="METAR SADF 071300Z 09008KT 9999 FEW030 24/14 Q1016"></textarea></label>
@@ -609,7 +614,7 @@ function renderAdCards(){const el=$('#adCards'),list=[['Origen',adOf(S.f.dep)],[
     <div class="grid2" style="margin-top:8px"><label>Viento desde (° verd.)<input type="number" data-w="${esc(a.i)}" data-k="d" value="${esc(w.d??'')}"></label><label>Intensidad (kt)<input type="number" data-w="${esc(a.i)}" data-k="s" value="${esc(w.s??'')}"></label></div>
     ${rw}<div class="links">${links(a)}</div></div>`}).join('')||'<p class="hint">Elegí origen y destino.</p>'}
 function links(a){const ic=/^SA[A-Z]{2}$/.test(a.i)?a.i:'';
-  return (ic?`<a href="https://aviationweather.gov/data/metar/?ids=${ic}&taf=1&hours=3" target="_blank" rel="noopener">METAR y TAF</a>`:'')+
+  return (ic?`<a href="https://aviationweather.gov/data/metar/?ids=${ic}&taf=1&hours=3" target="_blank" rel="noopener">METAR y TAF (web)</a>`:'')+
   `<a href="http://ais.anac.gov.ar/notam" target="_blank" rel="noopener">NOTAM (ANAC)</a><a href="http://ais.anac.gov.ar/" target="_blank" rel="noopener">AIP y cartas (ANAC)</a>`}
 function renderSrc(){const ads=[adOf(S.f.dep),adOf(S.f.dest),adOf(S.f.alt)].filter(Boolean).filter(a=>/^SA/.test(a.i));
   const ids=[...new Set(ads.map(a=>a.i))].join(',');
@@ -908,14 +913,34 @@ function wxIds(){const ids=[];const add=a=>{if(a&&/^SA[A-Z]{2}$/.test(a.i)&&!ids
   const pts=routePts();if(pts){const w=+S.f.corr||15,list=[];for(const a of AD){if(!/^SA[A-Z]{2}$/.test(a.i))continue;const r=xtrack(pts,{lat:a.y,lon:a.x});if(r.x<=w)list.push([r.along,a])}list.sort((p,q)=>p[0]-q[0]).forEach(x=>{if(ids.length<12)add(x[1])})}
   return ids}
 function ago(ts){if(!ts)return 'nunca';const m=Math.round((Date.now()-ts)/60000);return m<1?'recién':m<60?`hace ${m} min`:`hace ${Math.floor(m/60)} h ${m%60} min`}
-async function fetchWx(silent){const ids=wxIds();if(!ids.length)return false;const st=$('#wxState');if(!silent)st.textContent='Consultando…';
-  try{const q=ids.join(',');const [mr,tr]=await Promise.all([fetch(`https://aviationweather.gov/api/data/metar?ids=${q}&format=raw&hours=3`,{cache:'no-store'}),fetch(`https://aviationweather.gov/api/data/taf?ids=${q}&format=raw`,{cache:'no-store'})]);
-    if(!mr.ok)throw new Error('http '+mr.status);const mt=await mr.text(),tt=tr.ok?await tr.text():'';
-    const metar={},taf={};
-    for(const line of mt.split(/\r?\n/)){const l=line.trim();if(!l)continue;const t=l.split(/\s+/);let i=0;if(/^(METAR|SPECI)$/.test(t[0]))i=1;const st_=t[i];if(/^SA[A-Z]{2}$/.test(st_)&&!metar[st_])metar[st_]=l}
-    for(const blk of tt.split(/\r?\n(?=\S)/)){const l=blk.replace(/\s+/g,' ').trim();if(!l)continue;const m=l.match(/^(?:TAF\s+)?(?:AMD\s+|COR\s+)?(SA[A-Z]{2})\b/);if(m&&!taf[m[1]])taf[m[1]]=l}
+// METAR/TAF: AVWX (permite consulta directa desde la app con token personal). aviationweather.gov no lo permite desde el navegador.
+const tok=()=>(LS.get('pv-avwx')||'').trim();
+async function avwx(kind,id){const r=await fetch(`https://avwx.rest/api/${kind}/${id}?format=json&onfail=cache&token=${encodeURIComponent(tok())}`,{cache:'no-store'});
+  if(r.status===401||r.status===403)throw Object.assign(new Error('token'),{tok:true});if(!r.ok)return '';const j=await r.json();return (j&&j.raw)||''}
+async function fetchWx(silent){const ids=wxIds();if(!ids.length)return false;const st=$('#wxState');
+  if(!tok()){WXS.err='Falta la clave de AVWX (abajo) para traer METAR y TAF.';renderWx();$('#wxCfg').open=true;return false}
+  if(!silent)st.textContent='Consultando…';
+  try{const metar={},taf={};
+    await Promise.all(ids.map(async i=>{const [m,t]=await Promise.all([avwx('metar',i).catch(e=>{if(e.tok)throw e;return ''}),avwx('taf',i).catch(e=>{if(e.tok)throw e;return ''})]);if(m)metar[i]=m;if(t)taf[i]=t}));
     WXS={ts:Date.now(),metar,taf,err:''};LS.set('pv-wx',WXS);applyWx();renderWx();return true}
-  catch(e){WXS.err=navigator.onLine?'No se pudo consultar el servicio de clima.':'Sin señal.';renderWx();return false}}
+  catch(e){WXS.err=e&&e.tok?'La clave de AVWX no es válida.':navigator.onLine?'No se pudo consultar el servicio de clima.':'Sin señal.';renderWx();return false}}
+function renderTok(){$('#avwxTok').value=tok();$('#wxKeyState').textContent=tok()?'· cargada':'· falta cargarla'}
+$('#bTok').onclick=()=>{LS.set('pv-avwx',$('#avwxTok').value.trim());renderTok();fetchWx(false)};
+// Viento en altura: pronóstico Open-Meteo (sin clave) en el punto medio de la ruta, al nivel de crucero
+async function windAloft(){const pts=routePts(),st=$('#windState');if(!pts){st.textContent='Primero elegí origen y destino.';return}
+  const m=pts.reduce((a,p)=>({lat:a.lat+p.lat/pts.length,lon:a.lon+p.lon/pts.length}),{lat:0,lon:0});
+  const lv=(S.f.lvl||'').toUpperCase().match(/^A(\d{3})$/),ft=lv?+lv[1]*100:(/^F(\d{3})$/.test(S.f.lvl||'')?+S.f.lvl.slice(1)*100:1500);
+  const levels=[[1000,360],[975,1050],[950,1770],[925,2500],[900,3240],[850,4780],[800,6390],[700,9880]];
+  const best=levels.reduce((a,b)=>Math.abs(b[1]-ft)<Math.abs(a[1]-ft)?b:a);
+  st.textContent='Consultando pronóstico…';
+  try{const u=etdUTC(),h=`${u.getUTCFullYear()}-${pad(u.getUTCMonth()+1)}-${pad(u.getUTCDate())}T${pad(u.getUTCHours())}:00`;
+    const r=await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${m.lat.toFixed(3)}&longitude=${m.lon.toFixed(3)}&hourly=wind_speed_${best[0]}hPa,wind_direction_${best[0]}hPa&wind_speed_unit=kn&timezone=UTC&forecast_days=7`);
+    const j=await r.json(),i=j.hourly.time.indexOf(h);if(i<0)throw 0;
+    const ws=Math.round(j.hourly[`wind_speed_${best[0]}hPa`][i]),wd=Math.round(j.hourly[`wind_direction_${best[0]}hPa`][i]);
+    snap();S.f.wd=wd;S.f.ws=ws;syncForm();renderAll(true);
+    st.textContent=`Pronóstico para las ${pad(u.getUTCHours())}00 UTC a unos ${best[1].toLocaleString('es-AR')} ft: ${pad(wd,3)}° / ${ws} kt (Open-Meteo, modelo, no es observación).`}
+  catch(_){st.textContent=navigator.onLine?'No hay pronóstico para esa fecha y hora (hasta 7 días).':'Sin señal.'}}
+$('#bWindAuto').onclick=windAloft;
 function applyWx(){for(const [k,raw] of Object.entries(WXS.metar||{})){const o=decodeMetar(raw);if(o.ws!=null)S.wx[k]={d:o.wd??'',s:o.ws}}renderPanel();saveDraft()}
 function renderWx(){const el=$('#wxLive');if(!el)return;const ids=Object.keys(WXS.metar||{});
   $('#wxState').textContent=(WXS.err?WXS.err+' ':'')+(WXS.ts?'Datos '+ago(WXS.ts)+'.':'');
@@ -929,8 +954,8 @@ function renderWx(){const el=$('#wxLive');if(!el)return;const ids=Object.keys(WX
     <div class="k" style="font-family:ui-monospace,monospace;font-size:12px;margin-top:4px">${esc(raw)}</div>`:'<div class="k">Sin METAR reciente.</div>'}
     ${taf?`<details style="margin-top:4px"><summary>Pronóstico (TAF)</summary><div style="font-family:ui-monospace,monospace;font-size:12px">${esc(taf)}</div></details>`:''}</div>`}).join('')}
 $('#bWx').onclick=()=>fetchWx(false);
-setInterval(()=>{if(navigator.onLine&&!document.hidden&&Date.now()-WXS.ts>10*60000)fetchWx(true)},60000);
-addEventListener('online',()=>{if(Date.now()-WXS.ts>10*60000)fetchWx(true)});
+setInterval(()=>{if(navigator.onLine&&tok()&&!document.hidden&&Date.now()-WXS.ts>10*60000)fetchWx(true)},60000);
+addEventListener('online',()=>{if(tok()&&Date.now()-WXS.ts>10*60000)fetchWx(true)});
 
 // ---------- preparar vuelo (dejar todo en el equipo antes de salir) ----------
 $('#bPrep').onclick=async()=>{toast('Preparando…');const r=[];
@@ -992,7 +1017,7 @@ renderPanel();
 Promise.all([fetch('data/aerodromos.json').then(r=>r.json()),fetch('data/geo.json').then(r=>r.json())]).then(([a,g])=>{
   AD=a;GEO=g;for(const x of AD)ADX[x.i]=x;
   $('#dlAd').innerHTML=AD.filter(x=>/^SA[A-Z]{2}$/.test(x.i)).map(x=>`<option value="${esc(x.i)}">${esc(x.n)}${x.c?' — '+esc(x.c):''}</option>`).join('');
-  $('#loading').remove();drawBase();drawLabels();renderAll(true);fitRoute();renderWx();if(navigator.onLine&&Date.now()-WXS.ts>10*60000)fetchWx(true)})
+  $('#loading').remove();drawBase();drawLabels();renderAll(true);fitRoute();renderWx();renderTok();if(navigator.onLine&&tok()&&Date.now()-WXS.ts>10*60000)fetchWx(true)})
  .catch(()=>{$('#loading').textContent='No se pudieron cargar los datos de la carta.'});
 connect();
 if('serviceWorker' in navigator&&location.protocol!=='file:'){navigator.serviceWorker.register('sw.js').then(reg=>{
