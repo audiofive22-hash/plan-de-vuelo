@@ -242,12 +242,17 @@ pre.fpl{background:var(--chip);border-radius:8px;padding:10px;font:14px/1.5 ui-m
 
   <section class="tab" id="t-met">
     <h2>Clima en vivo</h2>
-    <div class="row"><button class="pri" id="bWx">Actualizar clima</button><span class="hint" id="wxState" style="margin:0"></span></div>
+    <div class="row"><button class="pri" id="bWx">Actualizar clima y NOTAM</button><span class="hint" id="wxState" style="margin:0"></span></div>
     <details class="card" id="wxCfg"><summary><b>Clave de AVWX para METAR y TAF</b> <span class="k" id="wxKeyState"></span></summary>
       <p class="hint">El METAR y el TAF llegan desde AVWX, un servicio gratuito que pide una clave personal. Creá una cuenta en <a href="https://account.avwx.rest" target="_blank" rel="noopener">account.avwx.rest</a>, copiá tu token y pegalo acá. Queda guardado solo en este equipo.</p>
       <div class="row"><input id="avwxTok" autocomplete="off" placeholder="Token de AVWX" style="flex:1"><button id="bTok">Guardar</button></div>
     </details>
     <div id="wxLive"></div>
+    <h2>NOTAM</h2>
+    <div class="row"><label style="flex:1">Avisos de FIR<select id="fFir"><option value="-EF">FIR Ezeiza</option><option value="-CF">FIR Córdoba</option><option value="-MF">FIR Mendoza</option><option value="-RR">FIR Resistencia</option><option value="-VF">FIR Comodoro Rivadavia</option><option value="">No incluir</option></select></label></div>
+    <p class="hint" id="notamState"></p>
+    <div id="notamList"></div>
+    <p class="note">Fuente: consulta pública de NOTAM de la ANAC (ais.anac.gob.ar). Es información de referencia y no reemplaza el boletín previo al vuelo de la oficina ARO/AIS.</p>
     <h2>Decodificar METAR / TAF a mano</h2>
     <label>Pegá uno o varios METAR (uno por línea)<textarea id="fMetar" rows="4" placeholder="METAR SADF 071300Z 09008KT 9999 FEW030 24/14 Q1016"></textarea></label>
     <div class="row" style="margin-top:8px"><button id="bDecode">Decodificar</button><span class="hint" style="margin:0">Los METAR de los aeródromos de tu ruta se usan para la pista en uso.</span></div>
@@ -612,7 +617,7 @@ function renderAdCards(){const el=$('#adCards'),list=[['Origen',adOf(S.f.dep)],[
     ${(a.r||[]).map(r=>`<div>Pista ${esc(r[0])} · ${Math.round(r[1]*0.3048)} m · ${esc(r[2]||'')}</div>`).join('')}
     <h3 style="font-size:15px;margin:8px 0 0">Radios</h3>${radios(a)}
     <div class="grid2" style="margin-top:8px"><label>Viento desde (° verd.)<input type="number" data-w="${esc(a.i)}" data-k="d" value="${esc(w.d??'')}"></label><label>Intensidad (kt)<input type="number" data-w="${esc(a.i)}" data-k="s" value="${esc(w.s??'')}"></label></div>
-    ${rw}<div class="links">${links(a)}</div></div>`}).join('')||'<p class="hint">Elegí origen y destino.</p>'}
+    ${rw}${(()=>{const l=typeof NTS!=='undefined'&&a.l?NTS.notam[a.l]:null;return l==null?'':`<h3 style="font-size:15px;margin:8px 0 0">NOTAM ${l.length?`<span class="warn">${l.length}</span>`:'<span class="ok">sin activos</span>'}</h3>${l.length?`<details><summary>Ver NOTAM</summary>${notamHtml(l)}</details>`:''}`})()}<div class="links">${links(a)}</div></div>`}).join('')||'<p class="hint">Elegí origen y destino.</p>'}
 function links(a){const ic=/^SA[A-Z]{2}$/.test(a.i)?a.i:'';
   return (ic?`<a href="https://aviationweather.gov/data/metar/?ids=${ic}&taf=1&hours=3" target="_blank" rel="noopener">METAR y TAF (web)</a>`:'')+
   `<a href="http://ais.anac.gov.ar/notam" target="_blank" rel="noopener">NOTAM (ANAC)</a><a href="http://ais.anac.gov.ar/" target="_blank" rel="noopener">AIP y cartas (ANAC)</a>`}
@@ -953,13 +958,40 @@ function renderWx(){const el=$('#wxLive');if(!el)return;const ids=Object.keys(WX
     <div class="k">${o.items.filter(x=>/^(Nubes|Temperatura|QNH|Fenómeno)$/.test(x[0])).map(x=>esc(x[1])).join(' · ')}</div>
     <div class="k" style="font-family:ui-monospace,monospace;font-size:12px;margin-top:4px">${esc(raw)}</div>`:'<div class="k">Sin METAR reciente.</div>'}
     ${taf?`<details style="margin-top:4px"><summary>Pronóstico (TAF)</summary><div style="font-family:ui-monospace,monospace;font-size:12px">${esc(taf)}</div></details>`:''}</div>`}).join('')}
-$('#bWx').onclick=()=>fetchWx(false);
-setInterval(()=>{if(navigator.onLine&&tok()&&!document.hidden&&Date.now()-WXS.ts>10*60000)fetchWx(true)},60000);
+$('#bWx').onclick=()=>{fetchWx(false);fetchNotam(false)};
+setInterval(()=>{if(navigator.onLine&&!document.hidden){if(tok()&&Date.now()-WXS.ts>10*60000)fetchWx(true);if(Date.now()-NTS.ts>30*60000)fetchNotam(true)}},60000);
 addEventListener('online',()=>{if(tok()&&Date.now()-WXS.ts>10*60000)fetchWx(true)});
+
+
+// ---------- NOTAM (ANAC, a través del puente en Cloudflare) ----------
+const NOTAM_URL_DEF='https://notam-plan-de-vuelo.audiofive22.workers.dev';
+const notamUrl=()=>(LS.get('pv-notam-url')||NOTAM_URL_DEF).replace(/\/+$/,'');
+var NTS=LS.get('pv-notam')||{ts:0,act:'',notam:{},err:''};
+function notamPlaces(){const out=[];const add=a=>{if(a&&a.l&&/^[A-Z]{3}$/.test(a.l)&&!out.find(x=>x.c===a.l))out.push({c:a.l,a})};
+  for(const i of wxIds())add(adOf(i));const fir=$('#fFir').value;if(fir)out.push({c:fir,a:null,n:$('#fFir').selectedOptions[0].text});return out}
+async function fetchNotam(silent){const pl=notamPlaces();if(!pl.length||!notamUrl()||/__NOTAM/.test(notamUrl()))return false;
+  if(!silent)$('#notamState').textContent='Consultando NOTAM…';
+  try{const r=await fetch(`${notamUrl()}/notam?ind=${pl.map(x=>x.c).join(',')}`,{cache:'no-store'});if(!r.ok)throw 0;const j=await r.json();
+    NTS={ts:Date.now(),act:j.actualizacion||'',notam:j.notam||{},err:''};LS.set('pv-notam',NTS);renderNotam();renderAdCards();return true}
+  catch(_){NTS.err=navigator.onLine?'No se pudo consultar los NOTAM.':'Sin señal.';renderNotam();return false}}
+function flightWindow(){const u=etdUTC(),c=calc();return [u.getTime(),u.getTime()+((isFinite(c.time)&&c.time>0?c.time:1)+1)*3600000]}
+const nDate=s=>{const m=String(s||'').match(/(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d)/);return m?Date.UTC(+m[1],m[2]-1,+m[3],+m[4],+m[5]):null};
+function notamHtml(list){const [w0,w1]=flightWindow();
+  return list.map(n=>{const d0=nDate(n.desde),d1=/perm/i.test(n.hasta)?Infinity:nDate(n.hasta),act=(d0==null||d0<=w1)&&(d1==null||d1>=w0);
+    return `<div style="padding:6px 0;border-top:1px solid var(--line)"><div><b>${esc(n.id)}</b> <span class="${act?'warn':'k'}">${act?'vigente durante tu vuelo':'fuera del horario de tu vuelo'}</span></div>
+    <div class="k" style="font-size:12px">Desde ${esc(n.desde.slice(0,16))} hasta ${esc(/perm/i.test(n.hasta)?'permanente':n.hasta.slice(0,16))} UTC</div>
+    <div>${esc(n.es||n.texto)}</div>${n.es&&n.es!==n.texto?`<div class="k" style="font-size:12px">${esc(n.texto)}</div>`:''}</div>`}).join('')}
+function renderNotam(){const el=$('#notamList');if(!el)return;
+  $('#notamState').textContent=(NTS.err?NTS.err+' ':'')+(NTS.ts?`Consultado ${ago(NTS.ts)}`+(NTS.act?` · ANAC actualizada ${NTS.act} (hora local)`:'')+'.':'Tocá «Actualizar clima y NOTAM» con señal.');
+  if(!NTS.ts){el.innerHTML='';return}
+  el.innerHTML=notamPlaces().map(p=>{const l=NTS.notam[p.c];const t=p.a?`${esc(p.a.i)} · ${esc(p.a.n)}`:esc(p.n||p.c);
+    return `<div class="card"><h3>${t} ${l==null?'<span class="k">sin consultar</span>':l.length?`<span class="warn">${l.length} NOTAM</span>`:'<span class="ok">sin NOTAM activos</span>'}</h3>${l&&l.length?notamHtml(l):''}</div>`}).join('')}
+$('#fFir').value=LS.get('pv-fir')??'-EF';
+$('#fFir').addEventListener('change',()=>{LS.set('pv-fir',$('#fFir').value);fetchNotam(false)});
 
 // ---------- preparar vuelo (dejar todo en el equipo antes de salir) ----------
 $('#bPrep').onclick=async()=>{toast('Preparando…');const r=[];
-  const ok=await fetchWx(true);r.push(ok?'clima actualizado':'clima sin actualizar ('+(WXS.ts?'último '+ago(WXS.ts):'sin datos')+')');
+  const [ok,okn]=await Promise.all([fetchWx(true),fetchNotam(true)]);r.push(ok?'clima actualizado':'clima sin actualizar ('+(WXS.ts?'último '+ago(WXS.ts):'sin datos')+')');r.push(okn?'NOTAM actualizados':'NOTAM sin actualizar');
   await savePlan();r.push('plan guardado');
   try{await prepPdf();r.push('PDF listo')}catch(_){r.push('PDF sin armar')}
   try{if('serviceWorker' in navigator&&navigator.serviceWorker.controller)r.push('app disponible sin señal')}catch(_){}
@@ -1017,7 +1049,7 @@ renderPanel();
 Promise.all([fetch('data/aerodromos.json').then(r=>r.json()),fetch('data/geo.json').then(r=>r.json())]).then(([a,g])=>{
   AD=a;GEO=g;for(const x of AD)ADX[x.i]=x;
   $('#dlAd').innerHTML=AD.filter(x=>/^SA[A-Z]{2}$/.test(x.i)).map(x=>`<option value="${esc(x.i)}">${esc(x.n)}${x.c?' — '+esc(x.c):''}</option>`).join('');
-  $('#loading').remove();drawBase();drawLabels();renderAll(true);fitRoute();renderWx();renderTok();if(navigator.onLine&&tok()&&Date.now()-WXS.ts>10*60000)fetchWx(true)})
+  $('#loading').remove();drawBase();drawLabels();renderAll(true);fitRoute();renderWx();renderTok();renderNotam();if(navigator.onLine&&tok()&&Date.now()-WXS.ts>10*60000)fetchWx(true);if(navigator.onLine&&Date.now()-NTS.ts>30*60000)fetchNotam(true)})
  .catch(()=>{$('#loading').textContent='No se pudieron cargar los datos de la carta.'});
 connect();
 if('serviceWorker' in navigator&&location.protocol!=='file:'){navigator.serviceWorker.register('sw.js').then(reg=>{
