@@ -107,6 +107,10 @@ pre.fpl{background:var(--chip);border-radius:8px;padding:10px;font:14px/1.5 ui-m
 .capas summary{cursor:pointer;font-weight:600}.capas label{display:flex;gap:6px;align-items:center;margin:4px 0;white-space:nowrap}
 .lvw{display:flex;gap:6px;align-items:center;font-size:12px;color:var(--mut);margin-top:4px}.lvw input{width:80px;padding:4px 6px;font-size:13px}
 .cor{font:700 10px 'Barlow Condensed',Barlow;color:#fff;background:#7a1fa2;border-radius:3px;padding:0 3px;width:max-content;pointer-events:none}
+.cv{position:fixed;inset:0;z-index:2000;background:var(--bg);display:flex;flex-direction:column}.cv[hidden]{display:none}
+.cvh{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;padding-top:calc(8px + env(safe-area-inset-top));border-bottom:1px solid var(--line);background:var(--panel)}.cvz{display:flex;gap:6px}
+.cvb{flex:1;overflow:auto;-webkit-overflow-scrolling:touch;padding:8px}.cvb canvas{display:block;margin:0 auto 10px;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.2)}
+.clist{display:grid;gap:6px;margin-top:6px}.clist button{text-align:left}
 .city{width:max-content;font:500 12px Barlow;color:var(--mut);white-space:nowrap;text-shadow:0 0 3px var(--bg),0 0 3px var(--bg)}
 
 .leg{width:max-content;font:700 12px "Barlow Condensed";color:#fff;background:var(--mag);padding:1px 6px;border-radius:4px;white-space:nowrap;box-shadow:0 1px 2px #0005}
@@ -325,6 +329,7 @@ pre.fpl{background:var(--chip);border-radius:8px;padding:10px;font:14px/1.5 ui-m
     <button class="sm" id="bNav" aria-pressed="false">Modo vuelo</button>
     <button class="sm" id="bAdd" aria-pressed="true">Agregar con toque</button>
     <button class="sm" id="bFit">Ver ruta</button>
+    <button class="sm" id="bCartas">Cartas</button>
   </div>
   <div class="navbox" id="navbox" hidden>
     <div class="nv"><b id="nGs">–</b><span>VS kt</span></div>
@@ -334,10 +339,11 @@ pre.fpl{background:var(--chip);border-radius:8px;padding:10px;font:14px/1.5 ui-m
     <div class="nv"><b id="nDist">–</b><span>NM</span></div>
     <div class="nv"><b id="nBrg">–</b><span>RM al punto</span></div>
     <div class="nv"><b id="nEte">–</b><span>Tiempo</span></div>
-    <div class="nvb"><button class="sm" id="bFollow" aria-pressed="true">Seguir avión</button><button class="sm" id="bSkip">Saltar punto</button></div>
+    <div class="nvb"><button class="sm" id="bFollow" aria-pressed="true">Seguir avión</button><button class="sm" id="bSkip">Saltar punto</button><button class="sm" id="bCartasNav">Cartas</button></div>
     <div class="nmsg" id="nMsg"></div>
   </div>
   <div class="loading" id="loading">Cargando carta…</div>
+  <div class="cv" id="cv" hidden><div class="cvh"><b id="cvT">Cartas</b><span class="cvz"><button class="sm" id="cvMenos" aria-label="Alejar">−</button><button class="sm" id="cvMas" aria-label="Acercar">+</button><button class="sm" id="cvX">Cerrar</button></span></div><div class="cvb" id="cvB"></div></div>
 </div>
 </main>
 
@@ -553,7 +559,7 @@ const fmtLL=(a,o)=>{const f=(v,p,n)=>{v=Math.abs(v);const d=Math.floor(v),m=(v-d
 // capas opcionales del mapa
 let PART=null,VFR=null,lyrPart=null;
 let CAPAS={part:true,loc:true,vfr:true}; // se completa con lo guardado al cargar las capas
-function capasCtl(){const C=L.Control.extend({options:{position:'topright'},onAdd(){const d=L.DomUtil.create('div','capas');
+function capasCtl(){const C=L.Control.extend({options:{position:'topleft'},onAdd(){const d=L.DomUtil.create('div','capas');
   d.innerHTML=`<details><summary>Capas</summary>${[['loc','Localidades'],['part','Partidos'],['vfr','Puntos VFR']].map(([k,t])=>`<label><input type="checkbox" data-capa="${k}" ${CAPAS[k]?'checked':''}> ${t}</label>`).join('')}</details>`;
   L.DomEvent.disableClickPropagation(d);L.DomEvent.disableScrollPropagation(d);
   d.addEventListener('change',e=>{const k=e.target.dataset.capa;if(!k)return;CAPAS[k]=e.target.checked;LS.set('pv-capas',CAPAS);drawBase();drawLabels();drawRoute()});return d}});new C().addTo(map)}
@@ -670,6 +676,7 @@ function renderAdCards(){const el=$('#adCards'),list=[['Origen',adOf(S.f.dep)],[
     return `<div class="card"><h3>${t}: ${esc(a.i)} · ${esc(a.n)}</h3><div class="k">${a.e!=null?'Elev. '+a.e+' ft · ':''}declinación ${fmtDecl(decl)}</div>
     ${(a.r||[]).map(r=>`<div>Pista ${esc(r[0])} · ${Math.round(r[1]*0.3048)} m · ${esc(r[2]||'')}</div>`).join('')}
     <h3 style="font-size:15px;margin:8px 0 0">Radios</h3>${radios(a)}
+    <h3 style="font-size:15px;margin:8px 0 0">Cartas (AIP)</h3>${cartasHtml(a.i)}
     <div class="grid2" style="margin-top:8px"><label>Viento desde (° verd.)<input type="number" data-w="${esc(a.i)}" data-k="d" value="${esc(w.d??'')}"></label><label>Intensidad (kt)<input type="number" data-w="${esc(a.i)}" data-k="s" value="${esc(w.s??'')}"></label></div>
     ${rw}${(()=>{const l=typeof NTS!=='undefined'&&a.l?NTS.notam[a.l]:null;return l==null?'':`<h3 style="font-size:15px;margin:8px 0 0">NOTAM ${l.length?`<span class="warn">${l.length}</span>`:'<span class="ok">sin activos</span>'}</h3>${l.length?`<details><summary>Ver NOTAM</summary>${notamHtml(l)}</details>`:''}`})()}<div class="links">${links(a)}</div></div>`}).join('')||'<p class="hint">Elegí origen y destino.</p>'}
 function links(a){const ic=/^SA[A-Z]{2}$/.test(a.i)?a.i:'';
@@ -850,6 +857,46 @@ $('#sigSave').onclick=async()=>{const c=$('#sigPad'),g=c.getContext('2d'),d=g.ge
   PROF.sig=t.toDataURL('image/png');sigDirty=false;await docStore.saveProf();renderProf();schedPrev();toast('Firma guardada')};
 
 const ARO={"SARC":["accrr","(+54 379) 4458844"],"SARE":["acsis","(+54 362) 4436280 int. 32146 / 32151"],"SARF":["acfsa","(+54 370) 4454448"],"SARI":["acigu","(+54 3757) 564632 / (+54 3757) 530075 / (+54 11) 36701386"],"SARL":["aclib","(+54 362) 4436291-2-3 int. 32933"],"SARP":["acpos","(+54 376) 4451903"],"SATG":["acgoy","(+54 3624) 436291-2-3 int. 32972"],"SATR":["acrta","(+54 9 11) 60067345 / (+54 3624) 436291-2-3 int. 32941"],"SACO":["accba","(+54 351) 4756428"],"SANC":["accat","(+54 383) 4453686"],"SANE":["acsde","(+54 385) 4340710 int. 36960"],"SANL":["aclar","(+54 380) 4439211"],"SANT":["actuc","(+54 381) 4511036 / (+54 381) 4260756 int. 52311"],"SAOS":["acsrc","(+54 9 351) 2921338"],"SASA":["acsal","(+54 387) 4375113 int. 52643 / 52648"],"SASJ":["acjuj","(+54 388) 4911102 int. 36970"],"SANR":["actrh","(+54 11) 44802211/9 int. 36926"],"SAOC":["acrcu","(+54 358) 4970883"],"SANU":["acjua","(+54 264) 4250400 int. 47614"],"SAME":["acdoz","(+54 261) 4487486 int. 65413 / 65337"],"SAMM":["acmlg","(+54 260) 4471265 int. 65512 / 65930"],"SAMR":["acsra","(+54 260) 4430703"],"SAOU":["acuis","(+54 266) 4423047 int. 36910"],"SAOR":["acryd","(+54 11) 54910878"],"SAVC":["accrv","(+54 297) 4549439 int. 50356"],"SAVE":["acesq","(+54 294) 5451354 int. 45304 / 45300"],"SAVT":["actre","(+54 280) 4421009 int. 46309"],"SAVV":["acvie","(+54 2920) 424416 int. 46203 / 46204"],"SAVY":["acdry","(+54 280) 4475938"],"SAWC":["aceca","(+54 2902) 492051 / 493702 int. 42603 / 42604"],"SAWE":["acgde","(+54 2964) 492351 int. 44209"],"SAWH":["acusu","(+54 2901) 434390 / (+54 11) 44802385 int. 44306"],"SAWG":["acgal","(+54 2966) 442044"],"SAAC":["acdia","(+54 345) 4252319"],"SAAP":["acpar","(+54 343) 4261914 int. 67324 / 67325"],"SAAR":["acros","(+54 341) 4513202 int. 1120 / 1134 / (+54 341) 5038804"],"SAAV":["acsvo","(+54 342) 4995065 int. 67600"],"SABE":["acaer","(+54 11) 45141513"],"SADM":["acmor","(+54 11) 46279402 / móvil (+54 9 11) 41792087"],"SADF":["acfdo","(+54 11) 45800261"],"SADP":["acpal","(+54 11) 60064271"],"SAEZ":["aceze","(+54 11) 44800331 int. 57330"],"SAZB":["acbca","(+54 351) 4756428 int. 36428"],"SAZM":["acmdp","(+54 223) 4786444 int. 53530"],"SAZN":["acneu","(+54 299) 4440104 int. 68108"],"SAZR":["acosa","(+54 2954) 426664 int. 57064"],"SAZS":["acbar","(+54 294) 4405030/29 int. 57870"],"SAZT":["acdil","(+54 249) 4440043 / móvil (+54 9 11) 65290132"],"SAZY":["acchp","(+54 297) 2428398 int. 57975"],"SADJ":["aceno",""]}; // AIC A 08/2025 Anexo ALFA (SADJ: listado EANA de correos)
+// ---------- cartas de aeródromo (AIP AD 2), guardadas en el equipo ----------
+let CRT=LS.get('pv-cartas')||{ts:0,idx:{},ok:{}};
+const flightDate=()=>S.f.date||todayLocal();
+function verDe(e){const d=flightDate();let v=null;for(const x of e.v)if(x[0]<=d)v=x;return v||e.v[0]}
+const crtCorto=n=>n.replace(/^Aeródromos - /,'').replace(/ - OACI.*$/,'').replace(/^Carta de /,'').replace(/^(.)/,c=>c.toUpperCase());
+const crtQuiero=e=>e.s==='0'||e.s==='A'||/visual/i.test(e.n);
+function cartasHtml(ic){const l=CRT.idx[ic];if(!/^SA[A-Z]{2}$/.test(ic))return '<div class="k">Este aeródromo no está en la AIP: consultá el MADHEL.</div>';
+  if(!l)return `<div class="k">Todavía no se bajó la lista. Tocá «Preparar vuelo» con señal.</div>`;
+  if(!l.length)return '<div class="k">La AIP no publica cartas de este aeródromo: consultá el MADHEL.</div>';
+  return `<div class="clist">${l.map(e=>{const v=verDe(e),g=CRT.ok[v[1]];return `<button class="sm" data-carta="${esc(v[1])}" data-ct="${esc(ic+' · '+crtCorto(e.n))}">${esc(crtCorto(e.n))} <span class="k">· vigente desde ${v[0].split('-').reverse().join('/')}${g?' · guardada':' · sin bajar'}</span></button>`}).join('')}</div>`}
+function crtAds(){return [...new Set([S.f.dep,S.f.local?S.f.dep:S.f.dest,S.f.alt].map(x=>(x||'').toUpperCase()).filter(x=>/^SA[A-Z]{2}$/.test(x)))]}
+async function fetchCartas(silent){const ads=crtAds();if(!ads.length||!navigator.onLine)return false;
+  try{const r=await fetch(`${notamUrl()}/cartas?ad=${ads.join(',')}`,{cache:'no-store'});if(!r.ok)throw 0;const j=await r.json();
+    Object.assign(CRT.idx,j.cartas||{});CRT.ts=Date.now();LS.set('pv-cartas',CRT);
+    let n=0;for(const ic of ads)for(const e of CRT.idx[ic]||[]){if(!crtQuiero(e))continue;const id=verDe(e)[1];if(CRT.ok[id])continue;
+      try{await bajarCarta(id);n++}catch(_){}}
+    renderAdCards();return true}catch(_){if(!silent)toast('No se pudieron bajar las cartas');return false}}
+async function bajarCarta(id){const r=await fetch(`${notamUrl()}/pdf?id=${encodeURIComponent(id)}`);if(!r.ok)throw new Error('pdf');const b=await r.arrayBuffer();
+  await IDB.set('carta-'+id,b);CRT.ok[id]=Date.now();LS.set('pv-cartas',CRT);return b}
+let PDFJS=null,cvZoom=1,cvDoc=null;
+async function verCarta(id,titulo){$('#cv').hidden=false;$('#cvT').textContent=titulo||'Carta';$('#cvB').innerHTML='<p class="hint">Abriendo…</p>';
+  try{let b=await IDB.get('carta-'+id);if(!b){if(!navigator.onLine)throw new Error('Esta carta no está guardada en el equipo y no hay señal.');b=await bajarCarta(id);renderAdCards()}
+    if(!PDFJS){PDFJS=await import('./vendor/pdfjs/pdf.min.mjs');PDFJS.GlobalWorkerOptions.workerSrc='./vendor/pdfjs/pdf.worker.min.mjs'}
+    cvDoc=await PDFJS.getDocument({data:new Uint8Array(b.slice?b.slice(0):b)}).promise;cvZoom=1;await pintarCarta()}
+  catch(e){$('#cvB').innerHTML=`<p class="hint">${esc(e&&e.message&&!/pdf/.test(e.message)?e.message:'No se pudo abrir la carta.')}</p>`}}
+async function pintarCarta(){if(!cvDoc)return;const box=$('#cvB'),W=Math.max(300,box.clientWidth-16)*cvZoom,dpr=Math.min(2,devicePixelRatio||1);box.innerHTML='';
+  for(let i=1;i<=cvDoc.numPages;i++){const pg=await cvDoc.getPage(i),v0=pg.getViewport({scale:1}),sc=W/v0.width,v=pg.getViewport({scale:sc*dpr});
+    const c=document.createElement('canvas');c.width=v.width;c.height=v.height;c.style.width=(v.width/dpr)+'px';c.style.height=(v.height/dpr)+'px';box.appendChild(c);
+    await pg.render({canvasContext:c.getContext('2d'),viewport:v}).promise}}
+function elegirCarta(){$('#cv').hidden=false;$('#cvT').textContent='Cartas';cvDoc=null;
+  const ads=crtAds();let h='';for(const ic of ads){const a=adOf(ic),w=S.wx[ic]||{};h+=`<div class="card"><h3>${esc(ic)}${a?' · '+esc(a.n):''}</h3>${pistaEnUso(a,w)}${cartasHtml(ic)}</div>`}
+  $('#cvB').innerHTML=h||'<p class="hint">Elegí origen y destino.</p>'}
+function pistaEnUso(a,w){if(!a||w.d===''||w.d==null||w.s===''||w.s==null)return '<div class="k">Sin viento cargado: la pista en uso sale del METAR o de la torre.</div>';
+  const magW=n360(+w.d-declAt(a.y,a.x)),best=(a.r||[]).flatMap(rwyHdgs).map(e=>({e,hw:w.s*Math.cos(rad(magW-e.h)),xw:w.s*Math.sin(rad(magW-e.h))})).sort((p,q)=>q.hw-p.hw)[0];
+  return best?`<div>Viento ${pad(Math.round(+w.d),3)}° / ${Math.round(w.s)} kt · <b>pista en uso probable ${esc(best.e.id)}</b> <span class="k">(${Math.abs(best.hw).toFixed(0)} kt ${best.hw<0?'de cola':'de frente'}, ${Math.abs(best.xw).toFixed(0)} kt cruzado)</span></div>`:''}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-carta]');if(!b)return;e.preventDefault();verCarta(b.dataset.carta,b.dataset.ct)});
+$('#cvX').onclick=()=>{$('#cv').hidden=true;cvDoc=null;$('#cvB').innerHTML=''};
+$('#cvMas').onclick=()=>{if(cvDoc){cvZoom=Math.min(4,cvZoom*1.4);pintarCarta()}};$('#cvMenos').onclick=()=>{if(cvDoc){cvZoom=Math.max(.6,cvZoom/1.4);pintarCarta()}};
+$('#bCartas').onclick=elegirCarta;$('#bCartasNav').onclick=elegirCarta;
+
 // ---------- formulario OACI (posiciones en píxeles de la imagen oficial 1035x1441) ----------
 // Formulario EANA en blanco (imagen de página completa 1240x1754 px, 150 ppp). Coordenadas en píxeles de esa imagen.
 const FX=0,FT=0,FW=595.28,FH=841.89,SX=FW/1240,SY=FH/1754,PW=595.28,PH=841.89,FORM_IMG='data/formulario-eana.jpg';
@@ -1051,7 +1098,7 @@ $('#fFir').addEventListener('change',()=>{LS.set('pv-fir',$('#fFir').value);fetc
 
 // ---------- preparar vuelo (dejar todo en el equipo antes de salir) ----------
 $('#bPrep').onclick=async()=>{toast('Preparando…');const r=[];
-  const [ok,okn]=await Promise.all([fetchWx(true),fetchNotam(true)]);r.push(ok?'clima actualizado':'clima sin actualizar ('+(WXS.ts?'último '+ago(WXS.ts):'sin datos')+')');r.push(okn?'NOTAM actualizados':'NOTAM sin actualizar');
+  const [ok,okn,okc]=await Promise.all([fetchWx(true),fetchNotam(true),fetchCartas(true)]);r.push(ok?'clima actualizado':'clima sin actualizar ('+(WXS.ts?'último '+ago(WXS.ts):'sin datos')+')');r.push(okn?'NOTAM actualizados':'NOTAM sin actualizar');r.push(okc?'cartas guardadas':'cartas sin bajar');
   await savePlan();r.push('plan guardado');
   try{await prepPdf();r.push('PDF listo')}catch(_){r.push('PDF sin armar')}
   try{if('serviceWorker' in navigator&&navigator.serviceWorker.controller)r.push('app disponible sin señal')}catch(_){}

@@ -6,6 +6,8 @@
 //
 //   /notam?ind=MOR:SADM,PAL,-EF   NOTAM activos de esos lugares (códigos de 3 letras de la ANAC; lo que va después de ":" se ignora)
 //   /diag                         estado: cuándo se verificó la ANAC por última vez y cuántos lugares hay
+//   /cartas?ad=SADM,SADP           lista de cartas AD 2 de la AIP de esos aeródromos (la arma la Raspberry)
+//   /pdf?id=aip-xxxxxxxx           PDF de la AIP (carta o documento), bajado por el túnel de la Raspberry
 //   POST /subir                   lo usa la Raspberry (encabezado X-Clave)
 //
 // Requiere un espacio KV vinculado con el nombre NOTAM.
@@ -13,6 +15,7 @@
 
 const CLAVE_SHA256 = '3a886e3327941d8f7f974bf7c34cd003e5ab5f90a6401d7e9439d3eb69c3e48c';
 const VIEJO_MS = 6 * 3600 * 1000;
+const TUNEL = 'https://anac.officestore.com.ar'; // túnel de la Raspberry hacia ais.anac.gob.ar (solo /aip, /descarga y /notam)
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, OPTIONS',
@@ -47,6 +50,30 @@ export default {
         if (!d || typeof d.notam !== 'object' || !Array.isArray(d.lugares) || !d.verificado) return json({ error: 'datos incompletos' }, 400);
         await env.NOTAM.put('anac', JSON.stringify(d));
         return json({ ok: true, lugares: d.lugares.length, act: d.act }, 200, 0);
+      }
+
+      if (u.pathname === '/pdf') {
+        const id = u.searchParams.get('id') || '';
+        if (!/^aip-[0-9a-f]{8,20}$/.test(id)) return json({ error: 'id inválido' }, 400);
+        const cache = caches.default, key = new Request('https://cache.local/pdf/' + id);
+        let r = await cache.match(key);
+        if (!r) {
+          const o = await fetch(TUNEL + '/descarga/' + id, { headers: { 'User-Agent': 'Mozilla/5.0 (plan-de-vuelo)' } });
+          const tipo = o.headers.get('content-type') || '';
+          if (!o.ok || !/pdf|octet/i.test(tipo)) return json({ error: 'La ANAC no entregó el PDF', estado: o.status }, 502);
+          r = new Response(o.body, { headers: { ...CORS, 'Content-Type': 'application/pdf', 'Cache-Control': 'public, max-age=604800' } });
+          await cache.put(key, r.clone());
+        }
+        return r;
+      }
+
+      if (u.pathname === '/cartas') {
+        const ads = (u.searchParams.get('ad') || '').toUpperCase().split(',').filter((x) => /^SA[A-Z]{2}$/.test(x)).slice(0, 10);
+        const { d } = await datos(env);
+        const c = d.cartas || {};
+        const out = {};
+        for (const a of ads) out[a] = c[a] || [];
+        return json({ fuente: 'AIP Argentina (ANAC) AD 2', verificado: d.verificado, cartas: out }, 200, 300);
       }
 
       if (u.pathname === '/diag') {

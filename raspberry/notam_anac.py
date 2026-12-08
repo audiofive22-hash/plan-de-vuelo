@@ -30,6 +30,8 @@ UA = 'Mozilla/5.0 (X11; Linux aarch64) AppleWebKit/537.36 (KHTML, like Gecko) Ch
 REFRESCO_COMPLETO = 3 * 3600  # aunque la ANAC no cambie la hora, se vuelve a bajar todo cada 3 h
 PAUSA = 7                     # segundos entre consultas: la ANAC corta (error 429) si le llegan muchas seguidas
 REINTENTOS = 3
+REFRESCO_CARTAS = 6 * 3600     # la lista de cartas de la AIP se vuelve a leer cada 6 h
+MESES = {'Jan':1,'Feb':2,'Mar':3,'Apr':4,'May':5,'Jun':6,'Jul':7,'Aug':8,'Sep':9,'Oct':10,'Nov':11,'Dec':12}
 
 opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
@@ -97,6 +99,25 @@ def _pib(cod):
     return out
 
 
+def catalogo():
+    """Lista de cartas AD 2 de la AIP: {OACI: [{s: '2.0', n: nombre, v: [[fecha_vigencia, id], ...]}]}."""
+    h = pedir(ANAC + '/aip/ad', headers={'Accept': 'text/html, */*; q=0.01', 'X-Requested-With': 'XMLHttpRequest', 'Referer': ANAC + '/aip'}, timeout=90)
+    out = {}
+    for tr in re.findall(r'<tr[\s\S]*?</tr>', h):
+        t = limpiar(tr)
+        m = re.match(r'(SA[A-Z]{2})-AD-2\.(\w+)\s+(.*?)\s+(\d{2}/\d{2}\s+\d{2}-\w{3}-\d{2}.*)$', t)
+        if not m:
+            continue
+        fechas = re.findall(r'\d{2}/\d{2}\s+(\d{2})-(\w{3})-(\d{2})', m.group(4))
+        ids = re.findall(r'/descarga/(aip-[0-9a-f]+)', tr)
+        v = [[f'20{a}-{MESES.get(b, 1):02d}-{d}', i] for (d, b, a), i in zip(fechas, ids)]
+        if v:
+            out.setdefault(m.group(1), []).append({'s': m.group(2), 'n': m.group(3).replace('Cartas relativas al aeródromo - ', ''), 'v': v})
+    if len(out) < 10:
+        raise RuntimeError('la lista de cartas de la AIP vino incompleta')
+    return out
+
+
 def main():
     # Una sola ejecución a la vez (la descarga completa tarda unos 8 minutos y cron corre cada 15).
     candado = open(os.path.join(AQUI, '.candado'), 'w')
@@ -128,18 +149,28 @@ def main():
             time.sleep(PAUSA)
         if fallas > len(lugares) // 2:
             raise RuntimeError(f'fallaron {fallas} de {len(lugares)} lugares; no se envía nada')
-        est = {'act': act, 'ts': ahora, 'lugares': [c for c, _ in lugares], 'notam': notam}
+        est.update({'act': act, 'ts': ahora, 'lugares': [c for c, _ in lugares], 'notam': notam})
         with open(ESTADO, 'w') as f:
             json.dump(est, f, ensure_ascii=False)
         log(f'ANAC {act}: {len(lugares)} lugares, {sum(len(v or []) for v in notam.values())} NOTAM')
     else:
         log(f'ANAC sin cambios ({act})')
 
+    if time.time() - est.get('cat_ts', 0) > REFRESCO_CARTAS or '--forzar' in sys.argv:
+        try:
+            est['cartas'] = catalogo(); est['cat_ts'] = time.time()
+            with open(ESTADO, 'w') as f:
+                json.dump(est, f, ensure_ascii=False)
+            log(f"cartas AIP: {len(est['cartas'])} aeródromos")
+        except Exception as e:
+            log('no se pudo leer la lista de cartas:', e)
+
     cuerpo = json.dumps({
         'act': est['act'],
         'verificado': datetime.now(timezone.utc).isoformat(timespec='seconds'),
         'lugares': est['lugares'],
         'notam': est['notam'],
+        'cartas': est.get('cartas') or {},
     }, ensure_ascii=False).encode('utf-8')
     req = urllib.request.Request(cfg['url'].rstrip('/') + '/subir', data=cuerpo, method='POST', headers={
         'Content-Type': 'application/json; charset=utf-8', 'X-Clave': cfg['clave'], 'User-Agent': 'notam-anac-raspberry',
