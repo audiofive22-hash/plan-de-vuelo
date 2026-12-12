@@ -123,6 +123,16 @@ pre.fpl{background:var(--chip);border-radius:8px;padding:10px;font:14px/1.5 ui-m
 .nv span{font-size:12px;color:var(--mut)}
 .nv.wide b{color:var(--mag)}
 .nvb{grid-column:1/-1;display:flex;gap:6px;flex-wrap:wrap}.nvb button[aria-pressed=true]{background:var(--mag);color:#fff;border-color:var(--mag)}
+.nest{grid-column:1/-1;border-top:1px solid var(--line);padding-top:6px}.nest h4{margin:0;font:700 15px Barlow;color:var(--mag)}
+.nest .big{font:700 24px/1.1 "Barlow Condensed",sans-serif}.nest .rad{margin-top:4px;padding:6px 8px;border-radius:8px;background:var(--bg);border:1px dashed var(--line);font-size:14px}
+.nest-b{align-items:center}.nest-b .k{font-size:12px}
+.cmp{position:absolute;z-index:550;left:10px;top:118px;background:var(--panel);border:1px solid var(--line);border-radius:50%;box-shadow:0 2px 10px #0004;width:138px;height:138px;display:grid;place-items:center}.cmp[hidden]{display:none}
+.cmp svg{position:absolute;inset:3px}.cmp b{position:absolute;bottom:-26px;left:50%;transform:translateX(-50%);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:1px 6px;font:700 15px "Barlow Condensed"}
+body.navmode #mapwrap{position:fixed!important;inset:0;z-index:1500;height:100dvh!important;min-height:0!important}
+body.navmode .mapbar{top:calc(10px + env(safe-area-inset-top))}
+@media(max-width:700px){.cmp{width:96px;height:96px;top:calc(118px + env(safe-area-inset-top))}.cmp svg{width:90px;height:90px}.cmp b{font-size:13px;bottom:-22px}
+ .navbox{padding:6px 8px;gap:2px 6px}.nv b{font-size:21px}.nv span{font-size:11px}.nest-b .k{display:none}.nest .big{font-size:20px}.nest{font-size:13px}.nest .rad{font-size:13px;padding:4px 6px}
+ .nvb button.sm{padding:4px 8px;font-size:13px}}
 .nmsg{grid-column:1/-1;font-size:12px;color:var(--warn)}.nmsg:empty{display:none}
 @media(max-width:700px){.navbox{grid-template-columns:repeat(4,minmax(0,1fr))}.nv.wide{grid-column:span 2}}
 .plane svg{filter:drop-shadow(0 1px 2px #0008)}
@@ -331,6 +341,7 @@ pre.fpl{background:var(--chip);border-radius:8px;padding:10px;font:14px/1.5 ui-m
     <button class="sm" id="bFit">Ver ruta</button>
     <button class="sm" id="bCartas">Cartas</button>
   </div>
+  <div class="cmp" id="cmp" hidden><svg viewBox="-60 -60 120 120" width="132" height="132" aria-label="Brújula: rumbo magnético"><g id="cmpRose"></g><path id="cmpTgt" d="M0-52 L5-41 L-5-41Z" fill="#c2185b" stroke="#fff" stroke-width="1"/><path d="M0-30 L3-6 L12 0 L12 3 L3 1 L2 10 L5 13 L-5 13 L-2 10 L-3 1 L-12 3 L-12 0 L-3-6Z" fill="#111" stroke="#fff" stroke-width="1.2"/><path d="M0-58 L4-50 L-4-50Z" fill="#111"/></svg><b id="cmpHdg">–</b></div>
   <div class="navbox" id="navbox" hidden>
     <div class="nv"><b id="nGs">–</b><span>VS kt</span></div>
     <div class="nv"><b id="nTrk">–</b><span>Rumbo mag.</span></div>
@@ -340,6 +351,8 @@ pre.fpl{background:var(--chip);border-radius:8px;padding:10px;font:14px/1.5 ui-m
     <div class="nv"><b id="nBrg">–</b><span>RM al punto</span></div>
     <div class="nv"><b id="nEte">–</b><span>Tiempo</span></div>
     <div class="nvb"><button class="sm" id="bFollow" aria-pressed="true">Seguir avión</button><button class="sm" id="bSkip">Saltar punto</button><button class="sm" id="bCartasNav">Cartas</button></div>
+    <div class="nvb nest-b"><span class="k">Estima a:</span><button class="sm" data-est="dest">Destino</button><button class="sm" data-est="next">Próximo punto</button><button class="sm" data-est="orig">Origen</button><button class="sm" data-est="near">AD más cercano</button><span class="k">o tocá cualquier punto del mapa</span></div>
+    <div class="nest" id="nEst" hidden></div>
     <div class="nmsg" id="nMsg"></div>
   </div>
   <div class="loading" id="loading">Cargando carta…</div>
@@ -517,7 +530,7 @@ function drawBase(){
 function drawAds(){
   if(lyrAd)map.removeLayer(lyrAd);const P=pal();lyrAd=L.layerGroup();
   for(const a of AD){const isI=/^SA[A-Z]{2}$/.test(a.i);const m=L.circleMarker([a.y,a.x],{radius:isI?(a.t>1?6:5):3.5,color:isI?P.ad:P.ad2,weight:2,fillColor:pal().land,fillOpacity:1,bubblingMouseEvents:false});
-    m.on('click',()=>openAd(a,m));lyrAd.addLayer(m)}
+    m.on('click',()=>nav.on?setTarget({lat:a.y,lon:a.x,name:a.i+' · '+a.n,corto:a.n}):openAd(a,m));lyrAd.addLayer(m)}
   lyrAd.addTo(map)}
 function openAd(a,m){
   const box=document.createElement('div');
@@ -542,11 +555,11 @@ function drawLabels(){
       lyrCity.addLayer(L.marker([(a[0]+b[0])/2,(a[1]+b[1])/2],{interactive:false,icon:L.divIcon({className:'',html:`<div class="cor" style="transform:translate(-50%,-50%)">${esc(c.d)}</div>`,iconSize:[0,0]})}))}}
   if(VFR&&CAPAS.vfr&&z>=8)for(const v of VFR.pts){if(!b.contains([v.lat,v.lon]))continue;free([v.lat,v.lon],tw(v.n,6.5)+12,14,-6,-7);
     const m=L.marker([v.lat,v.lon],{icon:L.divIcon({className:'',html:`<div class="vfr"><b></b>${esc(v.n)}</div>`,iconSize:[0,0]}),bubblingMouseEvents:false,keyboard:false});
-    m.on('click',()=>openVfr(v));lyrCity.addLayer(m)}
+    m.on('click',()=>nav.on?setTarget({lat:v.lat,lon:v.lon,name:v.n,corto:v.n}):openVfr(v));lyrCity.addLayer(m)}
   if(conLoc){let n=0;const mx=z>=11?3:z>=10?2:1;for(const rk of [1,2,3])if(rk<=mx)for(const l of PART.loc){if(l[3]!==rk||!b.contains([l[1],l[2]])||n>400)continue;
     if(!free([l[1],l[2]],tw(l[0],6.2)+6,14,-3,-7))continue;n++;
     const m=L.marker([l[1],l[2]],{icon:L.divIcon({className:'',html:`<div class="loc"><i></i>${esc(l[0])}</div>`,iconSize:[0,0]}),bubblingMouseEvents:false,keyboard:false});
-    m.on('click',()=>openLoc(l));lyrCity.addLayer(m)}}
+    m.on('click',()=>nav.on?setTarget({lat:l[1],lon:l[2],name:l[0],corto:l[0]}):openLoc(l));lyrCity.addLayer(m)}}
   if(PART&&CAPAS.part&&z>=8){const amin=z>=10?0:z>=9?.015:.15;let n=0;
     for(const p of PART.lbl){const w=tw(p[0],7);if(p[3]<amin||!b.contains([p[1],p[2]])||n>150||!free([p[1],p[2]],w,13,-w/2,-6))continue;n++;lyrCity.addLayer(L.marker([p[1],p[2]],{interactive:false,icon:L.divIcon({className:'',html:`<div class="part" style="transform:translate(-50%,-50%)">${esc(p[0])}</div>`,iconSize:[0,0]})}))}}
   lyrCity.addTo(map);lyrLbl.addTo(map)}
@@ -1119,7 +1132,7 @@ function onFix(p){const c=p.coords,pos={lat:c.latitude,lon:c.longitude},now=p.ti
   let gs=c.speed!=null&&!isNaN(c.speed)?c.speed*1.94384:null,trk=c.heading!=null&&!isNaN(c.heading)?c.heading:null;
   if(nav.last){const d=distNM(nav.last.pos,pos),dt=(now-nav.last.t)/3600000;if(gs==null&&dt>0.0005){gs=d/dt;if(gs>400)gs=null}if((trk==null||gs<5)&&d>0.01)trk=brg(nav.last.pos,pos)}
   if(!nav.last||distNM(nav.last.pos,pos)>0.005)nav.last={pos,t:now};
-  const decl=declAt(pos.lat,pos.lon);
+  const decl=declAt(pos.lat,pos.lon);nav.fix={pos,gs,decl,alt:c.altitude!=null?c.altitude*3.28084:null,hdg:trk!=null&&gs>3?n360(trk-decl):(nav.fix?.hdg??null)};
   $('#nMsg').textContent=c.accuracy>500?`Precisión baja (${Math.round(c.accuracy)} m): este equipo no tiene GPS propio o no tiene vista al cielo.`:'';
   $('#nGs').textContent=gs!=null?Math.round(gs):'–';
   $('#nTrk').textContent=trk!=null&&gs>3?pad(Math.round(n360(trk-decl))%360,3)+'°':'–';
@@ -1128,14 +1141,51 @@ function onFix(p){const c=p.coords,pos={lat:c.latitude,lon:c.longitude},now=p.ti
   else{nav.marker.setLatLng([pos.lat,pos.lon]);nav.marker.setIcon(planeIcon(trk||0))}
   nav.trail.push([pos.lat,pos.lon]);if(nav.trail.length>3000)nav.trail.shift();nav.line.setLatLngs(nav.trail);
   if(nav.follow)map.panTo([pos.lat,pos.lon],{animate:false});
-  const pts=routePts();if(!pts||pts.length<2){$('#nWp').textContent='Sin ruta';return}
+  const pts=routePts();if(!pts||pts.length<2){$('#nWp').textContent='Sin ruta';updEst();updCmp();return}
   if(nav.leg>=pts.length)nav.leg=pts.length-1;
   while(nav.leg<pts.length-1){const a=pts[nav.leg-1],b=pts[nav.leg],r=xtrack([a,b],pos);if(distNM(pos,b)<0.5||r.along>=distNM(a,b)-0.2)nav.leg++;else break}
   const wp=pts[nav.leg],d=distNM(pos,wp),bt=brg(pos,wp);
   $('#nWp').textContent=wp.name;$('#nWpL').textContent=nav.leg===pts.length-1?'Destino':'Próximo punto';
   $('#nDist').textContent=d<10?d.toFixed(1):Math.round(d);$('#nBrg').textContent=pad(Math.round(n360(bt-decl))%360,3)+'°';
-  $('#nEte').textContent=gs>20?hhmm(d/gs):'–'}
-$('#bNav').onclick=navToggle;
+  $('#nEte').textContent=gs>20?hhmm(d/gs):'–';updEst();updCmp()}
+// ---------- estima y brújula ----------
+const RUMBOS=['norte','nornoreste','noreste','estenoreste','este','estesudeste','sudeste','sudsudeste','sur','sudsudoeste','sudoeste','oestesudoeste','oeste','oestenoroeste','noroeste','nornoroeste'];
+const RUMB16=['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSO','SO','OSO','O','ONO','NO','NNO'];
+const R8=['norte','noreste','este','sudeste','sur','sudoeste','oeste','noroeste'];
+const rumbo16=b=>Math.round(n360(b)/22.5)%16,rumbo8=b=>R8[Math.round(n360(b)/45)%8];
+nav.tgt=null;nav.fix=null;
+(function rosa(){let h='<circle r="57" fill="none" stroke="currentColor" stroke-opacity=".25"/>';for(let d=0;d<360;d+=10){const L=d%30?5:9,a=d*Math.PI/180,s=Math.sin(a),c=-Math.cos(a);h+=`<line x1="${s*57}" y1="${c*57}" x2="${s*(57-L)}" y2="${c*(57-L)}" stroke="currentColor" stroke-width="${d%30?1:1.6}"/>`;
+  if(d%30===0){const t={0:'N',90:'E',180:'S',270:'O'}[d]||String(d/10);h+=`<text x="${s*40}" y="${c*40+4}" text-anchor="middle" font-size="${t.length>1?10:13}" font-weight="700" fill="${d===0?'#c2185b':'currentColor'}" transform="rotate(${d} ${s*40} ${c*40})">${t}</text>`}}$('#cmpRose').innerHTML=h})();
+const sinAirport=n=>String(n||'').replace(/\s+(International\s+)?(Airport|Aerodrome|Airfield|Air Base|Airstrip|Airpark)$/i,'');
+function setTarget(t){if(t){t.corto=sinAirport(t.corto||t.name);t.name=sinAirport(t.name)}nav.tgt=t;if(t)toast('Estima a '+t.name);updEst()}
+function tgtDe(k){const pts=routePts();if(k==='near'){const p=nav.fix?.pos;if(!p){toast('Esperando GPS…');return null}let b=null,bd=1e9;for(const a of AD){if(!/^SA/.test(a.i)&&!a.l)continue;const d=distNM(p,{lat:a.y,lon:a.x});if(d<bd){bd=d;b=a}}return b?{lat:b.y,lon:b.x,name:b.i+' · '+b.n,corto:b.n}:null}
+  if(!pts||pts.length<2)return null;const w=k==='dest'?pts[pts.length-1]:k==='orig'?pts[0]:pts[Math.min(nav.leg,pts.length-1)];
+  const a=w.ap||adOf(w.name);return {lat:w.lat,lon:w.lon,name:a?a.i+' · '+a.n:w.name,corto:a?a.n:w.name}}
+function updEst(){const el=$('#nEst'),t=nav.tgt,f=nav.fix;
+  if(nav.tline&&(!t||!f||!nav.on)){map.removeLayer(nav.tline);nav.tline=null}
+  if(t&&f&&nav.on){const ll=[[f.pos.lat,f.pos.lon],[t.lat,t.lon]];if(nav.tline)nav.tline.setLatLngs(ll);else nav.tline=L.polyline(ll,{color:'#c2185b',weight:3,dashArray:'6 6',interactive:false}).addTo(map)}
+  if(!t){el.hidden=true;return}el.hidden=false;
+  if(!f){el.innerHTML=`<h4>Estima a ${esc(t.name)}</h4><div class="k">Esperando GPS…</div>`;return}
+  const d=distNM(f.pos,t),bt=brg(f.pos,t),desde=brg(t,f.pos),rm=pad(Math.round(n360(bt-f.decl))%360,3),gs=f.gs,ete=gs>20?d/gs:null;
+  const eta=ete!=null?new Date(Date.now()+ete*3600000):null,hl=x=>x.toLocaleTimeString('es-AR',{hour:'2-digit',minute:'2-digit'}),hu=x=>pad(x.getUTCHours(),2)+pad(x.getUTCMinutes(),2)+'Z';
+  const mill=d<10?d.toFixed(1).replace('.',','):Math.round(d),min=ete!=null?Math.max(1,Math.round(ete*60)):null,sec=RUMB16[rumbo16(desde)];
+  const alt=f.alt!=null?Math.round(f.alt/100)*100:null,mat=(acCur()?.reg)||'';
+  el.innerHTML=`<div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><h4>Estima a ${esc(t.name)}</h4><button class="sm" id="bEstX">Quitar</button></div>
+  <div class="big">${mill} NM · ${min!=null?min+' min':'– min'} · RM ${rm}°</div>
+  <div>Estás al <b>${RUMBOS[rumbo16(desde)]} (${sec})</b> de ${esc(t.corto||t.name)}${d>1?`, ingresando por el sector <b>${rumbo8(desde)}</b>`:''}.${eta?` Llegada ${hl(eta)} (${hu(eta)}).`:''}</div>
+  <div class="rad">«${esc(mat)}${mat?', ':''}${mill} millas al ${rumbo8(desde)} de ${esc(t.corto||t.name)}${alt?`, ${alt.toLocaleString('es-AR')} pies`:''}${min!=null?`, estimando ${esc(t.corto||t.name)} en ${min} minutos`:''}»</div>`;
+  $('#bEstX').onclick=()=>setTarget(null);
+  const tg=$('#cmpTgt');if(tg)tg.setAttribute('transform',`rotate(${n360(bt-f.decl)-(f.hdg??0)})`)}
+function updCmp(){const f=nav.fix;$('#cmp').hidden=!nav.on;if(!f)return;const h=f.hdg;$('#cmpRose').setAttribute('transform',`rotate(${-(h??0)})`);$('#cmpHdg').textContent=h!=null?pad(Math.round(h)%360,3)+'°':'–';
+  const t=nav.tgt||(()=>{const p=routePts();return p&&p.length>1?p[Math.min(nav.leg,p.length-1)]:null})();
+  const tg=$('#cmpTgt');if(t){tg.style.display='';tg.setAttribute('transform',`rotate(${n360(brg(f.pos,t)-f.decl)-(h??0)})`)}else tg.style.display='none'}
+document.querySelector('.nest-b').addEventListener('click',e=>{const k=e.target.dataset.est;if(!k)return;const t=tgtDe(k);if(t)setTarget(t);else if(k!=='near')toast('No hay ruta cargada')});
+function tapTarget(ll){let best=null,bd=1e9;const z=map.getZoom(),R=Math.max(.3,6*Math.pow(2,8-z)*0.25);
+  for(const a of AD){const d=distNM(ll,{lat:a.y,lon:a.x});if(d<bd){bd=d;best={lat:a.y,lon:a.x,name:a.i+' · '+a.n,corto:a.n}}}
+  if(VFR)for(const v of VFR.pts){const d=distNM(ll,v);if(d<bd){bd=d;best={lat:v.lat,lon:v.lon,name:v.n,corto:v.n}}}
+  if(PART&&bd>R)for(const l of PART.loc){const d=distNM(ll,{lat:l[1],lon:l[2]});if(d<bd){bd=d;best={lat:l[1],lon:l[2],name:l[0],corto:l[0]}}}
+  if(!best||bd>R)best={lat:ll.lat,lon:ll.lon,name:'punto '+fmtLL(ll.lat,ll.lon),corto:'el punto marcado'};setTarget(best)}
+$('#bNav').onclick=()=>{navToggle();if(!nav.on)updEst();document.body.classList.toggle('navmode',nav.on);setTimeout(()=>map.invalidateSize(),50);updCmp();if(!nav.on){$('#nEst').hidden=true}};
 $('#bFollow').onclick=()=>{nav.follow=!nav.follow;$('#bFollow').setAttribute('aria-pressed',nav.follow)};
 $('#bSkip').onclick=()=>{const pts=routePts();if(pts&&nav.leg<pts.length-1){nav.leg++;toast('Próximo punto: '+pts[nav.leg].name)}};
 
@@ -1147,7 +1197,7 @@ const dr=LS.get('pv-draft');S=dr&&dr.f?dr:blankPlan();S.wx=S.wx||{};if(!aircraft
 if(!S.f.pic&&PROF.pic)S.f.pic=PROF.pic;syncForm();renderProf();loadLocalDocs();
 map=L.map('map',{preferCanvas:true,zoomControl:true,attributionControl:true,minZoom:4,maxZoom:13}).setView([-34.6,-59.0],8);window.pvMap=map;
 map.attributionControl.setPrefix('').addAttribution('Datos: OurAirports, Natural Earth, NOAA WMM');
-map.on('click',e=>{if(!addMode||dragging)return;snap();insertWp({lat:e.latlng.lat,lon:e.latlng.lng});renderAll(true)});
+map.on('click',e=>{if(nav.on){tapTarget({lat:e.latlng.lat,lon:e.latlng.lng});return}if(!addMode||dragging)return;snap();insertWp({lat:e.latlng.lat,lon:e.latlng.lng});renderAll(true)});
 map.on('zoomend moveend',()=>{if(GEO){drawLabels();if(!dragging)drawRoute()}});
 map.on('dragstart',()=>{if(nav.on&&nav.follow){nav.follow=false;$('#bFollow').setAttribute('aria-pressed',false)}});
 new MutationObserver(()=>{if(GEO){drawBase();drawRoute()}}).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
