@@ -8,6 +8,7 @@
 //   /diag                         estado: cuándo se verificó la ANAC por última vez y cuántos lugares hay
 //   /cartas?ad=SADM,SADP           lista de cartas AD 2 de la AIP de esos aeródromos (la arma la Raspberry)
 //   /pdf?id=aip-xxxxxxxx           PDF de la AIP (carta o documento), bajado por el túnel de la Raspberry
+//   /metar?ids=SADM,SADF          último METAR de esos aeródromos (fuente: aviationweather.gov), con el QNH en hPa
 //   POST /subir                   lo usa la Raspberry (encabezado X-Clave)
 //
 // Requiere un espacio KV vinculado con el nombre NOTAM.
@@ -62,6 +63,25 @@ export default {
           const tipo = o.headers.get('content-type') || '';
           if (!o.ok || !/pdf|octet/i.test(tipo)) return json({ error: 'La ANAC no entregó el PDF', estado: o.status }, 502);
           r = new Response(o.body, { headers: { ...CORS, 'Content-Type': 'application/pdf', 'Cache-Control': 'public, max-age=604800' } });
+          await cache.put(key, r.clone());
+        }
+        return r;
+      }
+
+      if (u.pathname === '/metar') {
+        const ids = (u.searchParams.get('ids') || '').toUpperCase().split(',').filter((x) => /^[A-Z]{4}$/.test(x)).slice(0, 12);
+        if (!ids.length) return json({ error: 'Falta ids (ej. ?ids=SADM,SADF)' }, 400);
+        const cache = caches.default, key = new Request('https://cache.local/metar/' + ids.slice().sort().join(','));
+        let r = await cache.match(key);
+        if (!r) {
+          const o = await fetch('https://aviationweather.gov/api/data/metar?format=json&hours=3&ids=' + ids.join(','), { headers: { 'User-Agent': 'plan-de-vuelo (audiofive22)' } });
+          if (!o.ok) throw new Error('aviationweather ' + o.status);
+          const a = o.status === 204 ? [] : await o.json();
+          const ult = {};
+          for (const m of a) { const id = m.icaoId; if (!ult[id] || (m.obsTime || 0) > (ult[id].obsTime || 0)) ult[id] = m; }
+          const metar = {};
+          for (const id of ids) { const m = ult[id]; metar[id] = m ? { raw: m.rawOb, obs: m.obsTime ? new Date(m.obsTime * 1000).toISOString() : (m.reportTime || ''), qnh: typeof m.altim === 'number' ? m.altim : null } : null; }
+          r = json({ fuente: 'aviationweather.gov', consultado: new Date().toISOString(), metar }, 200, 300);
           await cache.put(key, r.clone());
         }
         return r;
