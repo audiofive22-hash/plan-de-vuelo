@@ -1,5 +1,5 @@
 // QNH: funciona sin señal. Guarda la app al instalarla y la sirve desde el equipo.
-const VERSION='qnh-2026-12-28-2';
+const VERSION='qnh-2026-12-28-3';
 const APP=['./','index.html','manifest.webmanifest','icon-192.png','icon-512.png','apple-touch-icon.png',
   '../fonts/barlow-latin-500.woff2','../fonts/barlow-latin-700.woff2','../fonts/barlow-condensed-latin-700.woff2'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(VERSION).then(c=>c.addAll(APP)).then(()=>self.skipWaiting()))});

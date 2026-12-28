@@ -120,7 +120,7 @@ function pintarMet(id,d,origen){const el=$('#met');if(!d||!d.raw){el.innerHTML=`
   if(q)$('#bUsar').onclick=()=>{mostrar(q);$('#hpa').value=Math.round(q)}}
 async function traerMet(){const id=$('#ad').value.trim().toUpperCase();if(!/^[A-Z]{4}$/.test(id)){$('#met').innerHTML='<span class="warn">Poné el código OACI de 4 letras (ej. SADM).</span>';return}
   LSs('qnh-ad',id);const cache=LSg('qnh-metar')||{};$('#met').textContent='Buscando METAR de '+id+'…';
-  try{const r=await fetch(`${PUENTE}/metar?ids=${id}`,{cache:'no-store'});if(!r.ok)throw 0;const j=await r.json();const d=j.metar&&j.metar[id];
+  try{const r=await fetch(`${PUENTE}/metar?ids=${id}`,{cache:'no-store'});if(!r.ok)throw 0;const j=await r.json();if(!j.metar)throw 0;const d=j.metar[id];
     if(d){cache[id]=d;LSs('qnh-metar',cache)}pintarMet(id,d,'aviationweather.gov');return}catch(_){}
   const tok=LSg('pv-avwx');if(tok){try{const r=await fetch(`https://avwx.rest/api/metar/${id}?format=json&onfail=cache&token=${encodeURIComponent(tok)}`);const j=await r.json();
     if(j&&j.raw){const d={raw:j.raw,obs:j.time&&j.time.dt||new Date().toISOString(),qnh:qnhDe(j.raw)};cache[id]=d;LSs('qnh-metar',cache);pintarMet(id,d,'AVWX');return}}catch(_){}}
