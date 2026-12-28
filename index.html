@@ -1102,7 +1102,10 @@ function notamHtml(list){const [w0,w1]=flightWindow();
     <div class="k" style="font-size:12px">Desde ${esc(n.desde.slice(0,16))} hasta ${esc(/perm/i.test(n.hasta)?'permanente':n.hasta.slice(0,16))}${/perm/i.test(n.hasta)?'':' UTC'}${/EST/.test(n.hasta)?' (fin estimado)':''}</div>
     <div>${esc(n.es||n.texto)}</div>${n.es&&n.es!==n.texto?`<div class="k" style="font-size:12px">${esc(n.texto)}</div>`:''}</div>`}).join('')}
 function renderNotam(){const el=$('#notamList');if(!el)return;
-  $('#notamState').textContent=(NTS.err?NTS.err+' ':'')+(NTS.ts?`Consultado ${ago(NTS.ts)}`+(NTS.act?` · ANAC actualizada ${NTS.act} (hora local)`:'')+'.':'Tocá «Actualizar clima y NOTAM» con señal.');
+  const vh=NTS.ver?(Date.now()-Date.parse(NTS.ver))/36e5:0;
+  const viejo=vh>2?`⚠ La ANAC no responde desde hace ${vh<48?Math.round(vh)+' horas':Math.round(vh/24)+' días'}: estos NOTAM pueden estar desactualizados. Pedí el boletín en la oficina ARO/AIS antes de salir. `:'';
+  $('#notamState').className='hint'+(viejo?' warn':'');
+  $('#notamState').textContent=viejo+(NTS.err?NTS.err+' ':'')+(NTS.ts?`Consultado ${ago(NTS.ts)}`+(NTS.act?` · ANAC actualizada ${NTS.act} (hora local)`:'')+'.':'Tocá «Actualizar clima y NOTAM» con señal.');
   if(!NTS.ts){el.innerHTML='';return}
   el.innerHTML=notamPlaces().map(p=>{const l=NTS.notam[p.c];const t=p.a?`${esc(p.a.i)} · ${esc(p.a.n)}`:esc(p.n||p.c);
     return `<div class="card"><h3>${t} ${l==null?'<span class="warn">no se pudo consultar</span>':l.length?`<span class="warn">${l.length} NOTAM</span>`:'<span class="ok">sin NOTAM activos</span>'}</h3>${l&&l.length?notamHtml(l):''}</div>`}).join('')}
