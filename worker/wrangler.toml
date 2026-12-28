@@ -1,7 +1,7 @@
 # Configuración para que Cloudflare publique el puente automáticamente desde GitHub (Workers Builds).
 name = "notam-plan-de-vuelo"
 main = "notam-worker.js"
-compatibility_date = "2025-01-01"
+compatibility_date = "2026-12-07"
 workers_dev = true
 
 [[kv_namespaces]]
