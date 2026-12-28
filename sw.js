@@ -1,5 +1,5 @@
 // Plan de vuelo — funciona sin señal: guarda la app completa en el equipo.
-const VERSION='pv-2026-12-28-1';
+const VERSION='pv-2026-12-28-2';
 const APP=['./','index.html','manifest.webmanifest','vendor/leaflet.js','vendor/leaflet.css','vendor/pdf-lib.min.js','vendor/pdfjs/pdf.min.mjs','vendor/pdfjs/pdf.worker.min.mjs',
  'data/aerodromos.json','data/geo.json','data/partidos.json','data/vfr.json','data/formulario-eana.jpg',
  'fonts/barlow-latin-400-normal.woff2','fonts/barlow-latin-500-normal.woff2','fonts/barlow-latin-600-normal.woff2','fonts/barlow-latin-700-normal.woff2',
