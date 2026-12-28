@@ -529,17 +529,16 @@ function drawBase(){
   document.getElementById('map').style.background=P.water;
   drawAire();drawAds()}
 // corredores visuales y sectores VFR (ENR 3.3), con su ancho real
-let lyrAire=null,aireRnd=null;
+let lyrAire=null; // en el panel de superposición, debajo de la ruta y de los aeródromos
 function drawAire(){if(lyrAire)map.removeLayer(lyrAire);lyrAire=null;if(!VFR||!CAPAS.cor)return;
-  if(!aireRnd){map.createPane('aire').style.zIndex=380;aireRnd=L.canvas({pane:'aire',padding:.5})}
   lyrAire=L.layerGroup();const P=Object.fromEntries(VFR.pts.map(v=>[v.c,v]));
   const tap=(e,fn)=>{if(nav.on){tapTarget({lat:e.latlng.lat,lon:e.latlng.lng});return}fn()};
-  for(const s of VFR.sec||[]){const pg=L.polygon(s.pg,{renderer:aireRnd,pane:'aire',color:'#2e8b57',weight:1.5,dashArray:'6 4',fillColor:'#2e8b57',fillOpacity:.1,bubblingMouseEvents:false});
+  for(const s of VFR.sec||[]){const pg=L.polygon(s.pg,{color:'#2e8b57',weight:1.5,dashArray:'6 4',fillColor:'#2e8b57',fillOpacity:.1,bubblingMouseEvents:false});
     pg.on('click',e=>tap(e,()=>popAdd({lat:e.latlng.lat,lon:e.latlng.lng},null,`<h4>${esc(s.n)}</h4><div class="k">Límites verticales: <b>${esc(s.lim)}</b> · clase ${esc(s.clase)}</div><div class="k" style="font-size:12px;margin-top:4px">${esc(s.obs)}</div><div class="k" style="font-size:11px;margin-top:4px">${vigTxt()}</div>`)));lyrAire.addLayer(pg)}
   for(const c of VFR.cor||[]){if(!c.banda)continue;const ll=c.p.map(k=>P[k]).filter(Boolean).map(v=>[v.lat,v.lon]);
-    const pg=L.polygon(c.banda,{renderer:aireRnd,pane:'aire',color:'#d6608a',weight:1,fillColor:'#f28cab',fillOpacity:.38,bubblingMouseEvents:false});
+    const pg=L.polygon(c.banda,{color:'#d6608a',weight:1,fillColor:'#f28cab',fillOpacity:.38,bubblingMouseEvents:false});
     pg.on('click',e=>tap(e,()=>openCor(c,e.latlng)));lyrAire.addLayer(pg);
-    lyrAire.addLayer(L.polyline(ll,{renderer:aireRnd,pane:'aire',color:'#b0306a',weight:1.2,dashArray:'5 4',interactive:false}))}
+    lyrAire.addLayer(L.polyline(ll,{color:'#b0306a',weight:1.2,dashArray:'5 4',interactive:false}))}
   lyrAire.addTo(map)}
 const vigTxt=()=>`Fuente: AIP ENR 3.3, enmienda AIRAC 01/2027, vigente desde el ${VFR.desde.split('-').reverse().join('/')}${vfrVig()?'':' (todavía no rige: confirmá con la ENR 3.3 vigente)'}.`;
 function openCor(c,ll){const P=Object.fromEntries(VFR.pts.map(v=>[v.c,v]));
@@ -598,7 +597,7 @@ function capasCtl(){const C=L.Control.extend({options:{position:'topleft'},onAdd
   d.addEventListener('change',e=>{const k=e.target.dataset.capa;if(!k)return;CAPAS[k]=e.target.checked;LS.set('pv-capas',CAPAS);drawBase();drawLabels();drawRoute()});return d}});new C().addTo(map)}
 function loadCapas(){Object.assign(CAPAS,LS.get('pv-capas')||{});fetch('data/partidos.json').then(r=>r.json()).then(d=>{d.ll=d.lin.map(a=>{const o=[];for(let i=0;i<a.length;i+=2)o.push([a[i],a[i+1]]);return o});delete d.lin;PART=d;
     map.attributionControl.addAttribution('Partidos: IGN · Localidades: INDEC');if(GEO){drawBase();drawLabels();drawRoute()}}).catch(()=>{});
-  fetch('data/vfr.json').then(r=>r.ok?r.json():null).then(d=>{if(!d)return;VFR=d;if(GEO){drawAire();drawLabels()}}).catch(()=>{})}
+  fetch('data/vfr.json').then(r=>r.ok?r.json():null).then(d=>{if(!d)return;VFR=d;if(GEO){drawBase();drawLabels();drawRoute()}}).catch(()=>{})}
 let poly;
 function drawRoute(){
   if(lyrRoute)map.removeLayer(lyrRoute);if(lyrFiled)map.removeLayer(lyrFiled);
