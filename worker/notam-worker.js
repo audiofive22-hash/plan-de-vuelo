@@ -105,7 +105,7 @@ export default {
         const inds = (u.searchParams.get('ind') || '').toUpperCase().split(',').map((x) => x.split(':')[0]).filter((x) => /^[A-Z-]{3}$/.test(x)).slice(0, 30);
         if (!inds.length) return json({ error: 'Falta ind (ej. ?ind=PAL,AER,-EF)' }, 400);
         const { d, edad } = await datos(env);
-        if (!(edad < VIEJO_MS)) throw new Error('los datos de la ANAC tienen más de 6 horas (¿la Raspberry está apagada?)');
+        if (!(edad < VIEJO_MS)) throw new Error(`la ANAC no actualiza desde ${d.act || 'hace más de 6 horas'} (hora local): su sitio puede estar caído o la Raspberry sin conexión`);
         const activos = new Set(d.lugares);
         const notam = {};
         for (const i of inds) notam[i] = activos.has(i) ? (d.notam[i] === undefined ? null : d.notam[i]) : []; // no listado por la ANAC = sin NOTAM activos
