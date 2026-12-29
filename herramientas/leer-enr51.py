@@ -34,6 +34,8 @@ for z in zones:
     # cortar la parte en inglés
     es=re.split(r'\b(From|Circle|Following|Area|The area|Zone|Starting|Closed|Arc of|Polygon)\b',t)[0]
     if z['nombre']=='' and z['c0']: pass
+    mm=re.match(r'^([A-ZÁÉÍÓÚÑ0-9().,\-– ]+?)\s+(?=Desde|Círculo|Circunferencia|Arco|Polígono|Limitada|➔)',es)
+    if mm: z['nombre']=(z['nombre']+' '+mm.group(1)).strip(); es=es[mm.end():]
     rem=' '.join(z['c2']); rem_es=re.split(r'\b(Overflight|Densely|Military|Thermoelectric|Uranium|High|Activity|Flight|It may|May be|Upper|SAR Upper|Permanent|Prohibited)\b',rem)[0].strip()
     lim=[x for x in z['c1'] if not re.fullmatch(r'\d|/.*|[A-Z ]*AREAS?',x.strip())][:3]
     circ=None
