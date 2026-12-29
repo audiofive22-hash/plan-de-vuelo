@@ -28,9 +28,13 @@ AQUI = os.path.dirname(os.path.abspath(__file__))
 ESTADO = os.path.join(AQUI, 'estado.json')
 UA = 'Mozilla/5.0 (X11; Linux aarch64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36'
 REFRESCO_COMPLETO = 3 * 3600  # aunque la ANAC no cambie la hora, se vuelve a bajar todo cada 3 h
-PAUSA = 7                     # segundos entre consultas: la ANAC corta (error 429) si le llegan muchas seguidas
+PAUSA = 12                    # segundos entre consultas: la ANAC corta (error 429) o bloquea si le llegan muchas seguidas
 REINTENTOS = 3
 REFRESCO_CARTAS = 6 * 3600     # la lista de cartas de la AIP se vuelve a leer cada 6 h
+MIN_COMPLETO = 3600            # aunque la ANAC cambie la hora, no bajar todo más de una vez por hora
+ESPERA_BASE = 30 * 60          # si la ANAC no contesta: esperar 30 min, después 1 h, 2 h, 4 h... (máximo 6 h)
+ESPERA_MAX = 6 * 3600
+CORTES_SEGUIDOS = 3            # si fallan 3 lugares seguidos por red, se corta la descarga para no insistir
 MESES = {'Jan':1,'Feb':2,'Mar':3,'Apr':4,'May':5,'Jun':6,'Jul':7,'Aug':8,'Sep':9,'Oct':10,'Nov':11,'Dec':12}
 
 opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
@@ -134,18 +138,41 @@ def main():
     except Exception:
         est = {}
 
-    act, lugares = pagina()
     ahora = time.time()
-    completo = act != est.get('act') or ahora - est.get('ts', 0) > REFRESCO_COMPLETO or '--forzar' in sys.argv
+    forzar = '--forzar' in sys.argv
+    if not forzar and ahora < est.get('espera_hasta', 0):
+        return  # la ANAC no contestaba: se espera sin insistir (ver «sin respuesta» en el registro)
+    try:
+        act, lugares = pagina()
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        n = est.get('fallas_red', 0) + 1
+        espera = min(ESPERA_MAX, ESPERA_BASE * 2 ** (n - 1))
+        est.update({'fallas_red': n, 'espera_hasta': ahora + espera})
+        with open(ESTADO, 'w') as f:
+            json.dump(est, f, ensure_ascii=False)
+        log(f'sin respuesta de la ANAC ({e}); intento {n}, se vuelve a probar en {espera // 60} min')
+        return
+    if est.pop('fallas_red', 0):
+        log('la ANAC volvió a contestar')
+    est.pop('espera_hasta', None)
+    completo = forzar or ahora - est.get('ts', 0) > REFRESCO_COMPLETO or (
+        act != est.get('act') and ahora - est.get('ts', 0) > MIN_COMPLETO)
     if completo:
-        notam, fallas = {}, 0
+        notam, fallas, seguidas = {}, 0, 0
         for cod, _ in lugares:
             try:
-                notam[cod] = pib(cod)
+                notam[cod] = pib(cod); seguidas = 0
             except Exception as e:  # ese lugar queda como "no se pudo consultar"
                 notam[cod] = None
                 fallas += 1
                 log('error en', cod, e)
+                if isinstance(e, (urllib.error.URLError, TimeoutError, OSError)) and not isinstance(e, urllib.error.HTTPError):
+                    seguidas += 1
+                    if seguidas >= CORTES_SEGUIDOS:
+                        est.update({'fallas_red': 1, 'espera_hasta': ahora + ESPERA_BASE})
+                        with open(ESTADO, 'w') as f:
+                            json.dump(est, f, ensure_ascii=False)
+                        raise RuntimeError('la ANAC dejó de contestar en medio de la descarga; se reintenta en 30 min')
             time.sleep(PAUSA)
         if fallas > len(lugares) // 2:
             raise RuntimeError(f'fallaron {fallas} de {len(lugares)} lugares; no se envía nada')
@@ -154,7 +181,7 @@ def main():
             json.dump(est, f, ensure_ascii=False)
         log(f'ANAC {act}: {len(lugares)} lugares, {sum(len(v or []) for v in notam.values())} NOTAM')
     else:
-        log(f'ANAC sin cambios ({act})')
+        log(f'ANAC sin cambios ({act})' if act == est.get('act') else f'ANAC cambió ({act}); se baja completo a la hora de la última descarga')
 
     if time.time() - est.get('cat_ts', 0) > REFRESCO_CARTAS or '--forzar' in sys.argv:
         try:
