@@ -529,17 +529,28 @@ function drawBase(){
   document.getElementById('map').style.background=P.water;
   drawAire();drawAds()}
 // corredores visuales y sectores VFR (ENR 3.3), con su ancho real
-let lyrAire=null; // en el panel de superposición, debajo de la ruta y de los aeródromos
-function drawAire(){if(lyrAire)map.removeLayer(lyrAire);lyrAire=null;if(!VFR||!CAPAS.cor)return;
-  lyrAire=L.layerGroup();const P=Object.fromEntries(VFR.pts.map(v=>[v.c,v]));
+let lyrAire=null,ZON=null; // en el panel de superposición, debajo de la ruta y de los aeródromos
+const ZCOL={P:'#d7191c',R:'#f07c00',D:'#e3b800'},ZTIPO={P:'Zona prohibida',R:'Zona restringida',D:'Zona peligrosa'};
+function drawAire(){if(lyrAire)map.removeLayer(lyrAire);lyrAire=null;
   const tap=(e,fn)=>{if(nav.on){tapTarget({lat:e.latlng.lat,lon:e.latlng.lng});return}fn()};
+  if((ZON&&CAPAS.zon)||(VFR&&CAPAS.cor))lyrAire=L.layerGroup().addTo(map);else return;
+  if(ZON&&CAPAS.zon)for(const z of ZON.z){if(z.sin)continue;const col=ZCOL[z.t]||'#f07c00';
+    const o={color:col,weight:z.t==='P'?2.2:1.6,dashArray:z.t==='D'?'7 5':null,fillColor:col,fillOpacity:z.t==='P'?.22:.12,bubblingMouseEvents:false};
+    const g=z.c?L.circle(z.c,Object.assign({radius:z.r},o)):L.polygon(z.pg,o);
+    g.on('click',e=>tap(e,()=>popAdd({lat:e.latlng.lat,lon:e.latlng.lng},null,zonHtml(z))));lyrAire.addLayer(g);
+    if(z.c&&z.r<1500)lyrAire.addLayer(L.circleMarker(z.c,{radius:5,color:col,weight:2,fillColor:col,fillOpacity:.5,bubblingMouseEvents:false}).on('click',e=>tap(e,()=>popAdd({lat:z.c[0],lon:z.c[1]},null,zonHtml(z)))))}
+  if(!VFR||!CAPAS.cor)return;const P=Object.fromEntries(VFR.pts.map(v=>[v.c,v]));
   for(const s of VFR.sec||[]){const pg=L.polygon(s.pg,{color:'#2e8b57',weight:1.5,dashArray:'6 4',fillColor:'#2e8b57',fillOpacity:.1,bubblingMouseEvents:false});
     pg.on('click',e=>tap(e,()=>popAdd({lat:e.latlng.lat,lon:e.latlng.lng},null,`<h4>${esc(s.n)}</h4><div class="k">Límites verticales: <b>${esc(s.lim)}</b> · clase ${esc(s.clase)}</div><div class="k" style="font-size:12px;margin-top:4px">${esc(s.obs)}</div><div class="k" style="font-size:11px;margin-top:4px">${vigTxt()}</div>`)));lyrAire.addLayer(pg)}
   for(const c of VFR.cor||[]){if(!c.banda)continue;const ll=c.p.map(k=>P[k]).filter(Boolean).map(v=>[v.lat,v.lon]);
     const pg=L.polygon(c.banda,{color:'#d6608a',weight:1,fillColor:'#f28cab',fillOpacity:.38,bubblingMouseEvents:false});
     pg.on('click',e=>tap(e,()=>openCor(c,e.latlng)));lyrAire.addLayer(pg);
     lyrAire.addLayer(L.polyline(ll,{color:'#b0306a',weight:1.2,dashArray:'5 4',interactive:false}))}
-  lyrAire.addTo(map)}
+}
+function zonHtml(z){return `<h4 style="color:${ZCOL[z.t]}">${esc(z.id)} · ${esc(z.n)}</h4><div class="k">${ZTIPO[z.t]||''}</div>
+  <div style="font-size:12.5px;margin-top:6px;line-height:1.4"><div><b>Límite superior:</b> ${esc(z.sup)}</div><div><b>Límite inferior:</b> ${esc(z.inf)}</div>${z.obs?`<div style="margin-top:3px">${esc(z.obs)}</div>`:''}</div>
+  ${z.aprox?`<div class="k" style="font-size:11px;margin-top:5px"><b>Límite aproximado</b> (la app une los puntos publicados). Texto oficial: ${esc(z.aprox)}</div>`:''}
+  <div class="k" style="font-size:11px;margin-top:5px">Fuente: ${esc(ZON.fuente)}. Las zonas restringidas pueden activarse o cambiar por NOTAM.</div>`}
 const vigTxt=()=>`Fuente: AIP ENR 3.3, enmienda AIRAC 01/2027, vigente desde el ${VFR.desde.split('-').reverse().join('/')}${vfrVig()?'':' (todavía no rige: confirmá con la ENR 3.3 vigente)'}.`;
 function openCor(c,ll){const P=Object.fromEntries(VFR.pts.map(v=>[v.c,v]));
   popAdd({lat:ll.lat,lon:ll.lng},null,`<h4>Corredor visual ${esc(c.d)} «${esc(c.n)}»</h4><div class="k">${c.p.map(k=>esc(P[k]?P[k].n:k)).join(' – ')}</div>
@@ -590,14 +601,15 @@ function openVfr(v){const vig=vfrVig(),cs=(VFR.cor||[]).filter(c=>c.p.includes(v
 const fmtLL=(a,o)=>{const f=(v,p,n)=>{v=Math.abs(v);const d=Math.floor(v),m=(v-d)*60;return `${d}°${m.toFixed(1).padStart(4,'0')}' ${p}`};return f(a,a<0?'S':'N')+' '+f(o,o<0?'W':'E')};
 // capas opcionales del mapa
 let PART=null,VFR=null,lyrPart=null;
-let CAPAS={part:true,loc:true,vfr:true,cor:true}; // se completa con lo guardado al cargar las capas
+let CAPAS={part:true,loc:true,vfr:true,cor:true,zon:true}; // se completa con lo guardado al cargar las capas
 function capasCtl(){const C=L.Control.extend({options:{position:'topleft'},onAdd(){const d=L.DomUtil.create('div','capas');
-  d.innerHTML=`<details><summary>Capas</summary>${[['loc','Localidades'],['part','Partidos'],['vfr','Puntos VFR'],['cor','Corredores y sectores VFR']].map(([k,t])=>`<label><input type="checkbox" data-capa="${k}" ${CAPAS[k]?'checked':''}> ${t}</label>`).join('')}</details>`;
+  d.innerHTML=`<details><summary>Capas</summary>${[['loc','Localidades'],['part','Partidos'],['vfr','Puntos VFR'],['cor','Corredores y sectores VFR'],['zon','Zonas prohibidas y restringidas']].map(([k,t])=>`<label><input type="checkbox" data-capa="${k}" ${CAPAS[k]?'checked':''}> ${t}</label>`).join('')}</details>`;
   L.DomEvent.disableClickPropagation(d);L.DomEvent.disableScrollPropagation(d);
   d.addEventListener('change',e=>{const k=e.target.dataset.capa;if(!k)return;CAPAS[k]=e.target.checked;LS.set('pv-capas',CAPAS);drawBase();drawLabels();drawRoute()});return d}});new C().addTo(map)}
 function loadCapas(){Object.assign(CAPAS,LS.get('pv-capas')||{});fetch('data/partidos.json').then(r=>r.json()).then(d=>{d.ll=d.lin.map(a=>{const o=[];for(let i=0;i<a.length;i+=2)o.push([a[i],a[i+1]]);return o});delete d.lin;PART=d;
     map.attributionControl.addAttribution('Partidos: IGN · Localidades: INDEC');if(GEO){drawBase();drawLabels();drawRoute()}}).catch(()=>{});
-  fetch('data/vfr.json').then(r=>r.ok?r.json():null).then(d=>{if(!d)return;VFR=d;if(GEO){drawBase();drawLabels();drawRoute()}}).catch(()=>{})}
+  fetch('data/vfr.json').then(r=>r.ok?r.json():null).then(d=>{if(!d)return;VFR=d;if(GEO){drawBase();drawLabels();drawRoute()}}).catch(()=>{});
+  fetch('data/zonas.json').then(r=>r.ok?r.json():null).then(d=>{if(!d)return;ZON=d;if(GEO){drawBase();drawRoute()}}).catch(()=>{})}
 let poly;
 function drawRoute(){
   if(lyrRoute)map.removeLayer(lyrRoute);if(lyrFiled)map.removeLayer(lyrFiled);
